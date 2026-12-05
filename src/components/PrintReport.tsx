@@ -1,6 +1,6 @@
 import { ACUITY_META, DEVICES, EVENT_META, HOSPITAL, INDICATORS, STATUS_META, UNIT } from '../lib/constants';
 import { fmtDateLong, fmtDateShort, fmtDateTime, fmtDayMonth, fmtMonth, shiftDate, todayKey } from '../lib/date';
-import { censusFromBeds, emptyDaily, findDaily, monthlySummary } from '../lib/logic';
+import { addMonths, censusFromBeds, emptyDaily, findDaily, monthlySummary } from '../lib/logic';
 import { computeStats, fmtStat, STAT_DEFS, statsFor, dischargeBreakdown } from '../lib/stats';
 import { useStore } from '../lib/store';
 import type { LogEntry } from '../types';
@@ -362,17 +362,23 @@ export function PrintReport({ job, mode = 'print' }: { job: PrintJob; mode?: 'pr
 
   function MonthlyPages({ ym, landscape }: { ym: string; landscape: boolean }) {
     const s = monthlySummary(data, ym);
+    const prevName = fmtMonth(addMonths(ym, -1)).split(' ')[0];
+    const nextName = fmtMonth(addMonths(ym, 1)).split(' ')[0];
     const figs: [string, string][] = [
+      [`ยกมาจากเดือน${prevName}`, `${s.carriedIn.length} ราย`],
       ['รับใหม่', `${s.admissions} ราย`],
+      ['ผู้ป่วยทั้งหมด (ยกมา + รับใหม่)', `${s.carriedIn.length + s.admissions} ราย`],
       ['กลับบ้าน', `${s.homes} ราย`],
       ['ย้ายวอร์ด', `${s.wards} ราย`],
       ['Refer', `${s.refers} ราย`],
       ['เสียชีวิต', `${s.deaths} ราย`],
-      ['ยกยอดเดือนถัดไป', `${s.carries} ราย`],
+      [s.open ? 'ยกยอดเดือนถัดไป (ตัดยอดเมื่อสิ้นเดือน)' : `ยกยอดไปเดือน${nextName}`, `${s.carries} ราย`],
       ['ผู้ป่วยใช้ Ventilator', `${s.devicePatients.count.onVentilator} ราย`],
       ['ผู้ป่วยใช้ Foley', `${s.devicePatients.count.hasFoley} ราย`],
       ['ผู้ป่วยสูงสุดต่อวัน', `${s.peak?.totalInWard ?? 0} ราย`],
+      ['วันนอนรวม', `${s.patientDays} วัน`],
     ];
+    const caseList = (xs: typeof s.carriedIn) => xs.map((x) => `${x.bed?.bedNumber ?? x.bedNumber} ${x.caseCode}`).join(', ');
     // แบ่งทะเบียนเป็นหน้าตามความสูงโดยประมาณ (หมายเหตุยาวขึ้นบรรทัดใหม่) ให้ทุกหน้าพอดีกระดาษโดยไม่ต้องย่อ
     const budget = landscape ? 545 : 930; // px ที่ใช้ได้ของตารางต่อหน้า
     const perLine = landscape ? 78 : 36; // ตัวอักษรต่อบรรทัดในช่องหมายเหตุ
@@ -399,6 +405,13 @@ export function PrintReport({ job, mode = 'print' }: { job: PrintJob; mode?: 'pr
             <p className="text-[19px] leading-tight font-semibold">{v}</p>
           </div>
         ))}
+        {(s.carriedIn.length > 0 || s.carriedOut.length > 0) && (
+          <p className="col-span-3 bg-white px-3 py-1.5 text-[9.5px] text-black/70">
+            {s.carriedIn.length > 0 && `ยกมาจากเดือน${prevName}: ${caseList(s.carriedIn)}`}
+            {s.carriedIn.length > 0 && s.carriedOut.length > 0 && ' · '}
+            {s.carriedOut.length > 0 && `ยกไปเดือน${nextName}: ${caseList(s.carriedOut)}`}
+          </p>
+        )}
       </section>
     );
     const pies = (

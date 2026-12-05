@@ -1,6 +1,6 @@
 import { EVENT_ICON } from '../lib/icons';
-import { flowCounts } from '../lib/logic';
-import { todayKey } from '../lib/date';
+import { addMonths, flowCounts } from '../lib/logic';
+import { fmtMonth, todayKey } from '../lib/date';
 import { useStore } from '../lib/store';
 import { cx } from './ui';
 
@@ -17,7 +17,8 @@ export const FLOW_ITEMS = [
 export const useFlow = () => {
   const { data } = useStore();
   const today = todayKey();
-  return { today: flowCounts(data, today), month: flowCounts(data, today.slice(0, 7)) };
+  const prev = addMonths(today.slice(0, 7), -1);
+  return { today: flowCounts(data, today), month: flowCounts(data, today.slice(0, 7)), prevLabel: fmtMonth(prev).split(' ')[0] };
 };
 
 /**
@@ -25,7 +26,7 @@ export const useFlow = () => {
  * size="wall" ใช้หน่วย vmin สำหรับจอแสดงผล
  */
 export function FlowTiles({ size = 'page' }: { size?: 'page' | 'wall' }) {
-  const { today, month } = useFlow();
+  const { today, month, prevLabel } = useFlow();
   const wall = size === 'wall';
   return (
     <div>
@@ -60,7 +61,12 @@ export function FlowTiles({ size = 'page' }: { size?: 'page' | 'wall' }) {
       <p className={cx('num text-ink-3', wall ? 'mt-[0.8vmin] text-[clamp(10px,1.2vmin,16px)]' : 'mt-3 text-[13px]')}>
         จำหน่ายรวม วันนี้ <span className="font-semibold text-ink">{today.out}</span> ราย · เดือนนี้{' '}
         <span className="font-semibold text-ink">{month.out}</span> ราย
-        {!wall && <span className="ml-1">(กลับบ้าน + ย้ายวอร์ด + Refer + เสียชีวิต + ยกยอดเดือนถัดไป · จากทะเบียนรับ-จำหน่าย)</span>}
+        {month.carriedIn > 0 && (
+          <>
+            {' · '}ยกมาจากเดือน{prevLabel} <span className="font-semibold text-ink">{month.carriedIn}</span> ราย
+          </>
+        )}
+        {!wall && <span className="ml-1">(กลับบ้าน + ย้ายวอร์ด + Refer + เสียชีวิต + ยกยอดเดือนถัดไป · จากทะเบียนรับ-จำหน่าย · ตัดยอดอัตโนมัติเมื่อสิ้นเดือน)</span>}
       </p>
     </div>
   );

@@ -32,7 +32,6 @@ const OUT_OPTIONS: { value: OutEvent; label: string }[] = [
   { value: 'ward', label: 'ย้ายวอร์ด' },
   { value: 'refer', label: 'Refer' },
   { value: 'expired', label: 'เสียชีวิต' },
-  { value: 'carry', label: 'ยกยอดเดือนถัดไป' },
 ];
 
 const nextCaseCode = (beds: Bed[], bedNumber: string) => {
@@ -290,6 +289,9 @@ export function BedPanel({ bedNumber, onClose }: { bedNumber: string | null; onC
             </span>
           </p>
           <ChoicePills options={OUT_OPTIONS} value={outEvent} onChange={setOutEvent} label="ประเภทการจำหน่าย" />
+          <p className="-mt-2 text-[12px] text-ink-3">
+            ผู้ป่วยที่ยังนอนอยู่ข้ามสิ้นเดือนไม่ต้องจำหน่าย — ระบบตัดยอด “ยกยอดเดือนถัดไป” และแสดงเป็น “ยกมาจากเดือนก่อน” ในเดือนใหม่ให้อัตโนมัติ
+          </p>
           <Field label="วันเวลาที่จำหน่าย">
             <div className="flex gap-2">
               <input

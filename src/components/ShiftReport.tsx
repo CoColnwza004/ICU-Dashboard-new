@@ -288,6 +288,14 @@ export function ShiftReport({ src }: { src: ReportSource }) {
                     </tr>
                   );
                 })}
+                {monthFlow.carriedIn > 0 && (
+                  <tr className="border-t border-black/5 text-[#6e6e73]">
+                    <td className="py-1">ยกมาจากเดือนก่อน</td>
+                    <td className="num py-1 text-right">—</td>
+                    <td className="num py-1 text-right">{dayFlow.carriedIn || '—'}</td>
+                    <td className="num py-1 text-right">{monthFlow.carriedIn}</td>
+                  </tr>
+                )}
                 <tr className="border-t border-black/15 font-semibold">
                   <td className="py-1">จำหน่ายรวม</td>
                   <td className="num py-1 text-right text-[15px]">{shiftFlow.out}</td>

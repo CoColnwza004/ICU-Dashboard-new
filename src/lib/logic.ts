@@ -326,6 +326,17 @@ export const syncFlowFromLogs = (data: IcuData) => {
     c[key] = (c[key] ?? 0) + 1;
     counts.set(day, c);
   });
+  // ตัดยอดสิ้นเดือนอัตโนมัติ: ผู้ป่วยที่ยังนอนข้ามสิ้นเดือน → ยกยอดเดือนถัดไป (นับในวันสุดท้ายของเดือน)
+  const stays = allStays(data);
+  months.forEach((ym) => {
+    if (!monthClosed(ym)) return;
+    const n = stays.filter((st) => !st.carryMarks.includes(ym) && spansMonthEnd(st, ym)).length;
+    if (!n) return;
+    const day = monthLastDay(ym);
+    const c = counts.get(day) ?? {};
+    c.carryCount = (c.carryCount ?? 0) + n;
+    counts.set(day, c);
+  });
   const patches: SheetOp[] = [];
   const byDate = new Map(data.daily.map((d) => [d.date, d]));
   const dates = new Set([...data.daily.map((d) => d.date), ...counts.keys(), ...[...dev.counts.keys()].filter((d) => months.has(d.slice(0, 7)))]);
@@ -710,7 +721,11 @@ export interface Stay {
   devices: Set<DeviceKey> | null;
   /** วันที่เริ่มใช้อุปกรณ์ระหว่างนอน (ไม่มี = ตั้งแต่รับเข้า) */
   starts: DeviceStarts;
+  /** เดือน (yyyy-MM) ที่กด “ยกยอดเดือนถัดไป” ไว้ในทะเบียน — ใช้เป็นจุดตัดยอดสิ้นเดือน ไม่ใช่การจำหน่าย */
+  carryMarks: string[];
 }
+
+const carryMarksOf = (logs: LogEntry[]) => [...new Set(logs.filter((l) => l.event === 'carry').map((l) => logTime(l.timestamp).slice(0, 7)))];
 
 /** ทุกเคสในทะเบียน: เคสที่จำหน่ายแล้ว + ผู้ป่วยที่ยังอยู่ในเตียง */
 export const allStays = (data: IcuData): Stay[] => {
@@ -720,16 +735,21 @@ export const allStays = (data: IcuData): Stay[] => {
     if (!EVENT_META[o.event]?.out || used.has(o)) return;
     const logs = caseLogs(data.logs, o);
     logs.forEach((l) => used.add(l));
+    // “ยกยอด” = จุดตัดยอดสิ้นเดือน · ถ้ามีการจำหน่ายจริงภายหลัง ใช้อันนั้นเป็นวันออก
+    const outs = logs.filter((l) => EVENT_META[l.event]?.out).sort((a, b) => logTime(a.timestamp).localeCompare(logTime(b.timestamp)));
+    const finals = outs.filter((l) => l.event !== 'carry');
+    const end = finals.length ? finals[finals.length - 1] : outs[outs.length - 1] ?? o;
     list.push({
-      caseCode: o.caseCode,
-      bedNumber: o.bedNumber,
-      acuity: o.acuity,
-      inAt: logTime(o.admittedAt),
-      outAt: logTime(o.timestamp),
-      event: o.event,
+      caseCode: end.caseCode,
+      bedNumber: end.bedNumber,
+      acuity: end.acuity,
+      inAt: logTime(end.admittedAt),
+      outAt: logTime(end.timestamp),
+      event: end.event,
       logs,
       devices: stayDevices(logs),
       starts: stayStarts(logs),
+      carryMarks: carryMarksOf(logs),
     });
   });
   occupied(data.beds).forEach((b) => {
@@ -746,6 +766,7 @@ export const allStays = (data: IcuData): Stay[] => {
       bed: b,
       devices: stayDevices(logs, b),
       starts: stayStarts(logs),
+      carryMarks: carryMarksOf(logs),
     });
   });
   return list.sort((a, b) => a.inAt.localeCompare(b.inAt));
@@ -761,6 +782,64 @@ export const deviceCases = (data: IcuData, start: string, end: string, stays: St
   const used = (s: Stay, k: DeviceKey) => !!s.devices?.has(k) && (s.starts.get(k) ?? s.inAt.slice(0, 10)) <= end;
   const count = Object.fromEntries(DEVICES.map((d) => [d.key, list.filter((s) => used(s, d.key)).length])) as Record<DeviceKey, number>;
   return { stays: list, count, unknown: list.filter((s) => !s.devices).length, total: list.length };
+};
+
+/* ------------------------------------------------------------------ */
+/* ตัดยอดสิ้นเดือน: ยกยอดไปเดือนถัดไป / ยกมาจากเดือนก่อน                     */
+/* ------------------------------------------------------------------ */
+
+/** วันสุดท้ายของเดือน yyyy-MM */
+export const monthLastDay = (ym: string) => {
+  const [y, m] = ym.split('-').map(Number);
+  return `${ym}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`;
+};
+export const addMonths = (ym: string, n: number) => {
+  const [y, m] = ym.split('-').map(Number);
+  const d = new Date(y, m - 1 + n, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+};
+
+/** สิ้นเดือนผ่านไปแล้ว (ตัดยอดได้) */
+export const monthClosed = (ym: string, today = todayKey()) => monthLastDay(ym) < today;
+
+/** ข้ามสิ้นเดือน ym โดยอัตโนมัติ (ยังนอนอยู่หลังเที่ยงคืนวันสุดท้ายของเดือน) — ไม่นับเคสที่กด “ยกยอด” ไว้เอง */
+const spansMonthEnd = (st: Stay, ym: string) => {
+  const end = monthLastDay(ym);
+  return !!st.inAt && st.inAt.slice(0, 10) <= end && (st.outAt === null || st.outAt.slice(0, 10) > end);
+};
+
+/**
+ * ผู้ป่วยที่ยกยอดจากเดือน ym ไปเดือนถัดไป = ยังนอนอยู่ ณ สิ้นเดือน
+ * ตัดยอดอัตโนมัติเมื่อสิ้นเดือนผ่านไปแล้ว + เคสที่กด “ยกยอดเดือนถัดไป” ไว้ในทะเบียน (แบบเดิม)
+ */
+export const carriedOut = (data: IcuData, ym: string, stays: Stay[] = allStays(data), today = todayKey()) =>
+  stays.filter((st) => /^\d{4}-\d{2}-\d{2}/.test(st.inAt) && st.inAt.slice(0, 7) <= ym && (st.carryMarks.includes(ym) || (monthClosed(ym, today) && spansMonthEnd(st, ym))));
+
+/** ผู้ป่วยที่ยกมาจากเดือนก่อนหน้าเดือน ym */
+export const carriedIn = (data: IcuData, ym: string, stays: Stay[] = allStays(data), today = todayKey()) => carriedOut(data, addMonths(ym, -1), stays, today);
+
+/** สถานะของเคสที่ยกมา: ยังอยู่ในเตียง / จำหน่ายแล้ว / ยังไม่ได้บันทึกการจำหน่าย (กด “ยกยอด” แบบเดิมแล้วผู้ป่วยหายจากผังเตียง) */
+export const carryStatus = (st: Stay): 'inBed' | 'out' | 'unknown' => (st.outAt === null ? 'inBed' : st.event === 'carry' ? 'unknown' : 'out');
+
+/**
+ * บันทึกการจำหน่ายของผู้ป่วยที่ยกมา (กด “ยกยอด” ไว้แบบเดิม ทำให้ไม่มีผลการจำหน่ายจริง)
+ * เพิ่มแถวจำหน่ายในทะเบียนต่อจากเคสเดิม · ยอดรายวันนับจากทะเบียนอัตโนมัติ
+ */
+export const recordCarriedOutcome = (data: IcuData, st: Stay, event: Exclude<OutEvent, 'carry'>, at: string, note: string): ActionResult => {
+  const mark = [...st.logs].filter((l) => l.event === 'carry').sort((a, b) => logTime(b.timestamp).localeCompare(logTime(a.timestamp)))[0];
+  if (!mark) return { next: data, ops: [] };
+  const entry: LogEntry = {
+    timestamp: logTime(at),
+    event,
+    bedNumber: mark.bedNumber,
+    caseCode: mark.caseCode,
+    acuity: mark.acuity,
+    admittedAt: mark.admittedAt,
+    note,
+    devices: mark.devices ?? '',
+    diagnosis: mark.diagnosis ?? '',
+  };
+  return { next: { ...data, logs: [...data.logs, entry] }, ops: [{ type: 'appendLog', entry }] };
 };
 
 /** จำนวนผู้ป่วยในเตียงที่ใช้อุปกรณ์แต่ละชนิด ณ วันนั้น (รายงานเวรย้อนหลัง) — ใช้ข้อมูลรายเคส + ที่ติ๊กไว้ในเตียง */
@@ -1349,6 +1428,7 @@ export const saveRoster = (data: IcuData, month: string, changes: Record<string,
 
 export const monthlySummary = (data: IcuData, ym: string) => {
   const bedCount = Math.max(1, data.beds.length);
+  const all = allStays(data);
   const days = data.daily.filter((d) => d.date.startsWith(ym));
   const sum = (k: DailyKey) => days.reduce((s, d) => s + d[k], 0);
   const patientDays = sum('totalInWard');
@@ -1359,7 +1439,9 @@ export const monthlySummary = (data: IcuData, ym: string) => {
     .filter((l) => l.timestamp.startsWith(ym))
     .sort((a, b) => b.timestamp.localeCompare(a.timestamp));
   const outs = logs.filter((l) => EVENT_META[l.event].out);
+  // ยกยอดไม่ใช่การจำหน่ายจริง → ไม่นับใน ALOS
   const stays = outs
+    .filter((l) => l.event !== 'carry')
     .map((l) => {
       const a = parseLocalDateTime(l.admittedAt);
       const b = parseLocalDateTime(l.timestamp);
@@ -1383,7 +1465,12 @@ export const monthlySummary = (data: IcuData, ym: string) => {
     discharges: outs.filter((l) => l.event === 'home').length,
     patientDays,
     /** ผู้ป่วยที่ใช้อุปกรณ์ (ราย · นับ 1 ครั้งต่อการนอน 1 ครั้ง) */
-    devicePatients: deviceCases(data, `${ym}-01`, `${ym}-31`),
+    devicePatients: deviceCases(data, `${ym}-01`, `${ym}-31`, all),
+    /** ยกมาจากเดือนก่อน / ยกยอดเดือนถัดไป (รายเคส) */
+    carriedIn: carriedIn(data, ym, all),
+    carriedOut: carriedOut(data, ym, all),
+    /** ยังไม่สิ้นเดือน: ผู้ป่วยที่นอนอยู่ตอนนี้จะถูกยกยอดเมื่อสิ้นเดือน */
+    open: !monthClosed(ym),
     occupancy,
     alos: Math.round(alos * 10) / 10,
     peak,
@@ -1437,13 +1524,26 @@ export const flowBetween = (data: IcuData, start: string, end: string) => {
   return { ...c, out: c.home + c.ward + c.refer + c.expired + c.carry };
 };
 
-/** ยอดรับ-จำหน่ายจากทะเบียน (Log) · prefix = 'yyyy-MM-dd' (วัน) หรือ 'yyyy-MM' (เดือน) */
+/**
+ * ยอดรับ-จำหน่ายจากทะเบียน (Log) · prefix = 'yyyy-MM-dd' (วัน) หรือ 'yyyy-MM' (เดือน)
+ * ยกยอด = ตัดยอดสิ้นเดือน (อัตโนมัติเมื่อสิ้นเดือนผ่านไปแล้ว) · carriedIn = ยกมาจากเดือนก่อน (นับในเดือน / วันที่ 1)
+ */
 export const flowCounts = (data: IcuData, prefix: string) => {
   const c = { admit: 0, home: 0, ward: 0, refer: 0, expired: 0, carry: 0 };
   data.logs.forEach((l) => {
-    if (l.timestamp.startsWith(prefix) && l.event in c) c[l.event as keyof typeof c] += 1;
+    if (logTime(l.timestamp).startsWith(prefix) && l.event in c) c[l.event as keyof typeof c] += 1;
   });
-  return { ...c, out: c.home + c.ward + c.refer + c.expired + c.carry };
+  const ym = prefix.slice(0, 7);
+  let carriedInN = 0;
+  if (/^\d{4}-\d{2}$/.test(ym)) {
+    const isMonth = prefix.length === 7;
+    const stays = allStays(data);
+    if (monthClosed(ym) && (isMonth || prefix === monthLastDay(ym))) {
+      c.carry += stays.filter((st) => !st.carryMarks.includes(ym) && spansMonthEnd(st, ym)).length;
+    }
+    if (isMonth || prefix.endsWith('-01')) carriedInN = carriedIn(data, ym, stays).length;
+  }
+  return { ...c, out: c.home + c.ward + c.refer + c.expired + c.carry, carriedIn: carriedInN };
 };
 
 export const availableMonths = (data: IcuData) => {

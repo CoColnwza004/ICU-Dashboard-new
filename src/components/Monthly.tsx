@@ -1,10 +1,15 @@
-import { Activity, Download, Printer, Ambulance, ArrowUpRight, BedDouble, ChevronRight, ArrowRightLeft, Clock, Forward, HeartCrack, House, ListChecks, Pencil, Plus, Repeat, Trash2, Timer, UserPlus } from 'lucide-react';
+import { Activity, Download, Printer, Ambulance, ArrowUpRight, BedDouble, ChevronRight, ArrowRightLeft, Clock, CornerDownRight, Forward, HeartCrack, House, ListChecks, Pencil, Plus, Repeat, Trash2, Timer, UserPlus } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { ACUITIES, DEVICES, EVENT_META, INDICATORS } from '../lib/constants';
 import { fmtDateLong, fmtDateShort, fmtDateTime, fmtDayMonth, fmtMonth, parseLocalDateTime, toLocalDateTime } from '../lib/date';
 import {
+  addMonths,
   addPastCase,
   availableMonths,
+  carryStatus,
+  monthLastDay,
+  occupied,
+  recordCarriedOutcome,
   backfillInfo,
   bedDevices,
   cancelAdmission,
@@ -76,6 +81,7 @@ export function Monthly({
   const [editing, setEditing] = useState<LogEntry | null>(null);
   const [adding, setAdding] = useState(false);
   const [devicesOpen, setDevicesOpen] = useState(false);
+  const [closing, setClosing] = useState<Stay | null>(null);
   // แนวกระดาษของรายงานประจำเดือน (จำไว้ในเครื่อง)
   const [paper, setPaper] = useState<'portrait' | 'landscape'>(() => {
     try {
@@ -110,13 +116,23 @@ export function Monthly({
   };
 
   const vp = s.devicePatients;
-  const figures = [
+  const prevName = monthName(addMonths(ym, -1));
+  const nextName = monthName(addMonths(ym, 1));
+  const inBedNow = occupied(data.beds).length;
+  const figures: { label: string; value: string | number; unit: string; Icon: typeof UserPlus; hint?: string }[] = [
+    { label: `ยกมาจากเดือน${prevName}`, value: s.carriedIn.length, unit: 'ราย', Icon: CornerDownRight, hint: `ผู้ป่วยที่ยังนอนอยู่ ณ สิ้นเดือน${prevName}` },
     { label: 'รับใหม่', value: s.admissions, unit: 'ราย', Icon: UserPlus },
     { label: 'กลับบ้าน', value: s.homes, unit: 'ราย', Icon: House },
     { label: 'ย้ายวอร์ด', value: s.wards, unit: 'ราย', Icon: ArrowRightLeft },
     { label: 'Refer', value: s.refers, unit: 'ราย', Icon: Ambulance },
     { label: 'เสียชีวิต', value: s.deaths, unit: 'ราย', Icon: HeartCrack },
-    { label: 'ยกยอดเดือนถัดไป', value: s.carries, unit: 'ราย', Icon: Forward },
+    {
+      label: 'ยกยอดเดือนถัดไป',
+      value: s.carries,
+      unit: 'ราย',
+      Icon: Forward,
+      hint: s.open ? `ตัดยอดอัตโนมัติเมื่อสิ้นเดือน (${fmtDateShort(monthLastDay(ym))}) · ตอนนี้นอนอยู่ ${inBedNow} ราย` : `ยกไปเดือน${nextName}`,
+    },
     { label: 'ADC · ผู้ป่วยเฉลี่ยต่อวัน', value: fmtStat(st.values.adc), unit: 'ราย/วัน', Icon: Activity },
     { label: 'ALOS · วันนอนเฉลี่ย', value: fmtStat(st.values.alos), unit: 'วัน', Icon: Clock },
     { label: 'BOR · อัตราครองเตียง', value: fmtStat(st.values.bor), unit: '%', Icon: BedDouble },
@@ -183,7 +199,7 @@ export function Monthly({
           </a>
         </div>
         <div className="grid grid-cols-2 gap-4 md:grid-cols-3">
-          {figures.map(({ label, value, unit, Icon }) => (
+          {figures.map(({ label, value, unit, Icon, hint }) => (
             <div key={label} className="card p-5 sm:p-6">
               <div className="flex items-center gap-2.5">
                 <span className="icon-chip">
@@ -195,10 +211,36 @@ export function Monthly({
                 <span className="num text-[36px] font-semibold sm:text-[44px]">{value}</span>
                 <span className="ml-1 text-[15px] text-ink-3">{unit}</span>
               </p>
+              {hint && <p className="mt-1 text-[12px] text-ink-3">{hint}</p>}
             </div>
           ))}
         </div>
       </section>
+
+      {(s.carriedIn.length > 0 || s.carriedOut.length > 0) && (
+        <section className="card p-6 sm:p-8">
+          <p className="eyebrow">ตัดยอดสิ้นเดือน · ไม่ระบุตัวตน</p>
+          <h3 className="display mt-1 text-[22px]">ยอดยกมา – ยกไป</h3>
+          <p className="mt-1 text-[13px] text-ink-3">
+            ผู้ป่วยที่ยังนอนอยู่ ณ เที่ยงคืนวันสุดท้ายของเดือนนับเป็น “ยกยอดเดือนถัดไป” และแสดงเป็น “ยกมาจากเดือนก่อน” ในเดือนใหม่ (ไม่นับเป็นรับใหม่)
+          </p>
+          <div className="mt-5 grid gap-6 lg:grid-cols-2">
+            <CarryList
+              title={`ยกมาจากเดือน${prevName}`}
+              stays={s.carriedIn}
+              showDx={showDx}
+              onClose={isStaff ? setClosing : undefined}
+              empty={`ไม่มีผู้ป่วยยกมาจากเดือน${prevName}`}
+            />
+            <CarryList
+              title={`ยกยอดไปเดือน${nextName}`}
+              stays={s.carriedOut}
+              showDx={showDx}
+              empty={s.open ? `ตัดยอดอัตโนมัติเมื่อสิ้นเดือน (${fmtDateShort(monthLastDay(ym))})` : 'ไม่มีผู้ป่วยนอนข้ามเดือน'}
+            />
+          </div>
+        </section>
+      )}
 
       <section className="card p-6 sm:p-8">
         <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
@@ -404,7 +446,142 @@ export function Monthly({
       <EditCaseDialog entry={editing} onClose={() => setEditing(null)} />
       <AddPastCaseDialog open={adding} onClose={() => setAdding(false)} />
       <CaseDevicesDialog open={devicesOpen} onClose={() => setDevicesOpen(false)} ym={ym} stays={vp.stays} />
+      <CarryOutcomeDialog stay={closing} onClose={() => setClosing(null)} />
     </div>
+  );
+}
+
+const monthName = (ym: string) => fmtMonth(ym).split(' ')[0];
+
+const OUT_LABEL: Record<string, string> = { home: 'กลับบ้าน', ward: 'ย้ายวอร์ด', refer: 'Refer', expired: 'เสียชีวิต' };
+
+/** รายชื่อเคสที่ยกมา / ยกไป พร้อมสถานะ */
+function CarryList({
+  title,
+  stays,
+  showDx,
+  onClose,
+  empty,
+}: {
+  title: string;
+  stays: Stay[];
+  showDx: boolean;
+  onClose?: (s: Stay) => void;
+  empty: string;
+}) {
+  const unknown = stays.filter((x) => carryStatus(x) === 'unknown').length;
+  return (
+    <div>
+      <p className="mb-2 flex items-baseline justify-between gap-2 text-[15px] font-semibold">
+        {title}
+        <span className="num text-[13px] font-normal text-ink-3">{stays.length} ราย</span>
+      </p>
+      {stays.length === 0 ? (
+        <p className="well px-4 py-3 text-[13px] text-ink-3">{empty}</p>
+      ) : (
+        <ul className="divide-y divide-line rounded-2xl border border-line">
+          {stays.map((st) => {
+            const status = carryStatus(st);
+            return (
+              <li key={`${st.caseCode}-${st.inAt}`} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 text-[13px]">
+                <span className="num font-medium whitespace-nowrap">{st.bed?.bedNumber ?? st.bedNumber}</span>
+                <span className="whitespace-nowrap text-ink-2">{st.caseCode || '—'}</span>
+                <span className="whitespace-nowrap text-ink-3">รับ {fmtDateShort(st.inAt.slice(0, 10))}</span>
+                {showDx && (st.bed?.diagnosis || st.logs.find((l) => l.diagnosis)?.diagnosis) && (
+                  <span className="min-w-0 flex-1 truncate text-ink-3">{st.bed?.diagnosis || st.logs.find((l) => l.diagnosis)?.diagnosis}</span>
+                )}
+                <span className="ml-auto flex items-center gap-2">
+                  {status === 'inBed' && <span className="rounded-full bg-accent/12 px-2 py-0.5 text-[12px] text-accent">ยังนอนอยู่</span>}
+                  {status === 'out' && (
+                    <span className="rounded-full bg-fill px-2 py-0.5 text-[12px] whitespace-nowrap text-ink-2">
+                      {OUT_LABEL[st.event ?? ''] ?? 'จำหน่าย'} {fmtDateShort(st.outAt!.slice(0, 10))}
+                    </span>
+                  )}
+                  {status === 'unknown' && (
+                    <>
+                      <span className="rounded-full bg-warn/15 px-2 py-0.5 text-[12px] whitespace-nowrap text-[#8a5c00]">ยังไม่บันทึกการจำหน่าย</span>
+                      {onClose && (
+                        <Button size="sm" variant="secondary" onClick={() => onClose(st)}>
+                          บันทึก
+                        </Button>
+                      )}
+                    </>
+                  )}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {unknown > 0 && (
+        <p className="mt-2 text-[12px] text-ink-3">
+          “ยังไม่บันทึกการจำหน่าย” = เคสที่เคยกด “ยกยอดเดือนถัดไป” จากผังเตียง (แบบเดิม) ทำให้ผู้ป่วยออกจากผังเตียงไปโดยยังไม่รู้ว่าจำหน่ายอย่างไร
+          {onClose ? ' · กด “บันทึก” เพื่อใส่วันและประเภทการจำหน่ายจริง' : ''}
+        </p>
+      )}
+    </div>
+  );
+}
+
+const CLOSE_TYPES: { value: Exclude<OutEvent, 'carry'>; label: string }[] = [
+  { value: 'home', label: 'กลับบ้าน' },
+  { value: 'ward', label: 'ย้ายวอร์ด' },
+  { value: 'refer', label: 'Refer' },
+  { value: 'expired', label: 'เสียชีวิต' },
+];
+
+/** บันทึกการจำหน่ายจริงของเคสที่ยกมา (กดยกยอดแบบเดิมไว้) */
+function CarryOutcomeDialog({ stay, onClose }: { stay: Stay | null; onClose: () => void }) {
+  const { commit } = useStore();
+  const [event, setEvent] = useState<Exclude<OutEvent, 'carry'>>('ward');
+  const [at, setAt] = useState('');
+  const [note, setNote] = useState('');
+  const mark = stay?.outAt ?? '';
+  useEffect(() => {
+    if (!stay) return;
+    setEvent('ward');
+    setNote('');
+    const first = `${addMonths(stay.outAt!.slice(0, 7), 1)}-01T08:00`;
+    setAt(first < toLocalDateTime() ? first : toLocalDateTime());
+  }, [stay]);
+  const bad = !at || at < mark || at > toLocalDateTime();
+  const save = () => {
+    if (!stay || bad) return;
+    void commit((d) => recordCarriedOutcome(d, stay, event, at, note.trim()), `บันทึกการจำหน่าย ${stay.caseCode} แล้ว`);
+    onClose();
+  };
+  return (
+    <Modal
+      open={!!stay}
+      onClose={onClose}
+      title="บันทึกการจำหน่ายของเคสที่ยกมา"
+      subtitle={stay ? `${stay.bedNumber} · ${stay.caseCode} · รับเข้า ${fmtDateShort(stay.inAt.slice(0, 10))} · ยกยอดเมื่อ ${fmtDateTime(mark)}` : ''}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            ยกเลิก
+          </Button>
+          <Button variant="primary" onClick={save} disabled={bad}>
+            บันทึก
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-5">
+        <ChoicePills options={CLOSE_TYPES} value={event} onChange={setEvent} label="ประเภทการจำหน่าย" />
+        <label className="block">
+          <span className="mb-1.5 block text-[12px] text-ink-2">วันเวลาที่จำหน่ายจริง</span>
+          <input type="datetime-local" className="field" value={at} min={mark} max={toLocalDateTime()} onChange={(e) => setAt(e.target.value)} />
+        </label>
+        <label className="block">
+          <span className="mb-1.5 block text-[12px] text-ink-2">หมายเหตุ / ปลายทาง</span>
+          <input className="field" value={note} onChange={(e) => setNote(e.target.value)} placeholder="เช่น IPD5 / รพ.พระนั่งเกล้า" />
+        </label>
+        <p className="text-[12px] text-ink-3">
+          เพิ่มแถวจำหน่ายต่อจากเคสเดิมในทะเบียน · ยอดของเดือนที่จำหน่ายนับจากทะเบียนอัตโนมัติ · ยอดยกยอดของเดือนก่อนไม่เปลี่ยน
+        </p>
+      </div>
+    </Modal>
   );
 }
 

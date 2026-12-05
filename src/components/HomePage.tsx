@@ -312,7 +312,7 @@ const FLOW_DARK: Record<string, string> = { admit: '#2997ff', home: '#30d158', w
 
 /** ยอดรับ-จำหน่ายวันนี้ (กลับบ้าน / ย้ายวอร์ด / Refer / เสียชีวิต) */
 function FlowRow() {
-  const { today, month } = useFlow();
+  const { today, month, prevLabel } = useFlow();
   return (
     <div className="mx-auto mt-12 max-w-[820px]">
       <p className="text-[14px] text-[#86868b]">รับ-จำหน่ายวันนี้</p>
@@ -328,6 +328,7 @@ function FlowRow() {
       </div>
       <p className="num mt-3 text-[13px] text-[#86868b]">
         จำหน่ายรวมวันนี้ {today.out} ราย · เดือนนี้ {month.out} ราย
+        {month.carriedIn > 0 && ` · ยกมาจากเดือน${prevLabel} ${month.carriedIn} ราย`}
       </p>
     </div>
   );
