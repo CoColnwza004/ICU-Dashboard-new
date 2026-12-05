@@ -246,6 +246,10 @@ export const normalizeRoster = (r: Raw): RosterRow => {
 
 const byOrder = (a: Staff, b: Staff) => a.order - b.order || a.id.localeCompare(b.id);
 
+/** อุปกรณ์ทางการแพทย์ที่นับเป็น "ผู้ป่วยรายใหม่" (1 คนนับครั้งเดียวในวันที่เริ่มใช้) ไม่ใช่ผู้ป่วย-วัน */
+export const DEVICE_DAILY: DailyKey[] = ['ventilatorCount', 'highFlowCount', 'cannulaCount', 'cLineCount', 'foleyCount', 'ivHlCount'];
+const isDeviceDaily = (k: DailyKey) => DEVICE_DAILY.includes(k);
+
 /** ยอดรับ-จำหน่ายรายวันที่นับจากทะเบียน */
 export const FLOW_KEYS: DailyKey[] = ['admittedNew', 'homeCount', 'wardCount', 'referCount', 'deathCount', 'carryCount'];
 const FLOW_OF: Partial<Record<LogEvent, DailyKey>> = {
@@ -260,6 +264,42 @@ const FLOW_OF: Partial<Record<LogEvent, DailyKey>> = {
 export const registerMonths = (logs: LogEntry[]) =>
   new Set(logs.map((l) => logTime(l.timestamp).slice(0, 7)).filter((m) => /^\d{4}-\d{2}$/.test(m)));
 
+const nextMonthFirst = (day: string) => {
+  const [y, m] = day.split('-').map(Number);
+  return m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, '0')}-01`;
+};
+/**
+ * ผู้ป่วยรายใหม่ที่ใช้อุปกรณ์ในแต่ละวัน: 1 คนนับครั้งเดียวในวันที่เริ่มใช้ (รับเข้าพร้อมอุปกรณ์ = วันรับเข้า)
+ * นอนข้ามเดือน → นับอีกครั้งในวันที่ 1 ของเดือนถัดไป (ผลรวมทั้งเดือน = จำนวนผู้ป่วยที่ใช้ในเดือนนั้น)
+ * unknownDays = วันที่มีเคสที่ยังไม่ได้ระบุอุปกรณ์
+ */
+export const deviceNewByDay = (stays: Stay[]) => {
+  const counts = new Map<string, Partial<Record<DailyKey, number>>>();
+  const unknownDays = new Set<string>();
+  const today = todayKey();
+  stays.forEach((st) => {
+    const inDay = st.inAt.slice(0, 10);
+    const outDay = st.outAt ? st.outAt.slice(0, 10) : today;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(inDay) || outDay < inDay) return;
+    if (!st.devices) {
+      for (let d = inDay; d <= outDay; d = shiftDate(d, 1)) unknownDays.add(d);
+      return;
+    }
+    DEVICES.forEach((dv) => {
+      if (!isDeviceDaily(dv.dailyKey) || !st.devices!.has(dv.key)) return;
+      let day = st.starts.get(dv.key) ?? inDay;
+      if (day < inDay) day = inDay;
+      if (day > outDay) day = outDay;
+      for (; day <= outDay; day = nextMonthFirst(day)) {
+        const c = counts.get(day) ?? {};
+        c[dv.dailyKey] = (c[dv.dailyKey] ?? 0) + 1;
+        counts.set(day, c);
+      }
+    });
+  });
+  return { counts, unknownDays };
+};
+
 /**
  * ให้ยอดรับใหม่ / กลับบ้าน / ย้ายวอร์ด / Refer / เสียชีวิต / ยกยอด ในบันทึกรายวันตรงกับทะเบียนเสมอ
  * (เดือนที่ยังไม่มีทะเบียน เช่น ข้อมูลเก่าที่กรอกเอง → ใช้ค่าในบันทึกรายวันตามเดิม)
@@ -268,6 +308,7 @@ export const registerMonths = (logs: LogEntry[]) =>
 export const syncFlowFromLogs = (data: IcuData) => {
   const months = registerMonths(data.logs);
   if (!months.size) return { data, patches: [] as SheetOp[] };
+  const dev = deviceNewByDay(allStays(data));
   const counts = new Map<string, Partial<Record<DailyKey, number>>>();
   data.logs.forEach((l) => {
     const key = FLOW_OF[l.event];
@@ -279,7 +320,7 @@ export const syncFlowFromLogs = (data: IcuData) => {
   });
   const patches: SheetOp[] = [];
   const byDate = new Map(data.daily.map((d) => [d.date, d]));
-  const dates = new Set([...data.daily.map((d) => d.date), ...counts.keys()]);
+  const dates = new Set([...data.daily.map((d) => d.date), ...counts.keys(), ...[...dev.counts.keys()].filter((d) => months.has(d.slice(0, 7)))]);
   const daily: DailyRecord[] = [];
   [...dates].sort().forEach((date) => {
     const cur = byDate.get(date);
@@ -294,8 +335,16 @@ export const syncFlowFromLogs = (data: IcuData) => {
       const v = c[k] ?? 0;
       if (base[k] !== v) patch[k] = v;
     });
-    if (!cur && !Object.keys(patch).length) return;
-    daily.push({ ...base, ...patch });
+    // อุปกรณ์: ผู้ป่วยรายใหม่ที่เริ่มใช้วันนั้น (จากอุปกรณ์รายเคสในทะเบียน)
+    const dc = dev.counts.get(date) ?? {};
+    const devPatch: Partial<DailyRecord> = {};
+    DEVICE_DAILY.forEach((k) => {
+      const v = dc[k] ?? 0;
+      if (base[k] !== v) devPatch[k] = v;
+    });
+    if (!cur && !Object.keys(patch).length && !Object.keys(devPatch).length) return;
+    daily.push({ ...base, ...patch, ...devPatch });
+    // เขียนกลับชีตเฉพาะยอดรับ-จำหน่าย · อุปกรณ์ในแท็บ Daily ยังเก็บเป็นผู้ป่วย-วันตามเดิม (ใช้คิดอัตราต่อ 1,000 วันได้)
     if (Object.keys(patch).length) patches.push({ type: 'upsertDaily', record: { date, ...patch } });
   });
   return { data: { ...data, daily }, patches };
@@ -346,6 +395,13 @@ export const countsFromBeds = (beds: Bed[]) => {
   DEVICES.forEach((d) => {
     out[d.dailyKey] = occ.filter((b) => b[d.key]).length;
   });
+  return out;
+};
+
+/** ยอดคงพยาบาล + ตัวชี้วัดคุณภาพตามผังเตียง (อุปกรณ์ทางการแพทย์บนเว็บนับเป็นผู้ป่วยรายใหม่จากทะเบียน จึงไม่รวม) */
+export const censusFromBeds = (beds: Bed[]) => {
+  const out = countsFromBeds(beds);
+  DEVICE_DAILY.forEach((k) => delete out[k]);
   return out;
 };
 
@@ -557,10 +613,27 @@ export const backfillInfo = (logs: LogEntry[]) => {
 
 /** ค่าในช่อง "อุปกรณ์ที่ใช้" ของทะเบียน เมื่อบันทึกแล้วว่าไม่ได้ใช้อุปกรณ์ใด */
 export const NO_DEVICE = 'ไม่มี';
-export const fmtDevices = (keys: Iterable<DeviceKey>) => {
+/** วันที่เริ่มใช้อุปกรณ์ระหว่างนอน (ไม่มี = ใช้ตั้งแต่รับเข้า) */
+export type DeviceStarts = Map<DeviceKey, string>;
+export const fmtDevices = (keys: Iterable<DeviceKey>, starts?: DeviceStarts) => {
   const set = new Set(keys);
-  const labels = DEVICES.filter((d) => set.has(d.key)).map((d) => d.label);
+  const labels = DEVICES.filter((d) => set.has(d.key)).map((d) => (starts?.get(d.key) ? `${d.label} (เริ่ม ${starts.get(d.key)})` : d.label));
   return labels.length ? labels.join(', ') : NO_DEVICE;
+};
+const START_RE = /\(\s*เริ่ม\s*(\d{4}-\d{2}-\d{2})\s*\)\s*$/;
+const deviceOf = (part: string) => {
+  const x = part.replace(START_RE, '').trim().toLowerCase();
+  return DEVICES.find((dv) => dv.label.toLowerCase() === x || dv.th.toLowerCase() === x || dv.key.toLowerCase() === x);
+};
+/** วันที่เริ่มใช้แต่ละอุปกรณ์ที่บันทึกไว้ในช่อง "อุปกรณ์ที่ใช้" */
+export const parseDeviceStarts = (v: string | undefined): DeviceStarts => {
+  const out: DeviceStarts = new Map();
+  (v ?? '').split(/[,;\n]+/).forEach((part) => {
+    const d = deviceOf(part);
+    const m = part.match(START_RE);
+    if (d && m) out.set(d.key, m[1]);
+  });
+  return out;
 };
 /** ข้อความในทะเบียน → ชุดอุปกรณ์ · null = ไม่ได้บันทึก */
 export const parseDevices = (v: string | undefined): Set<DeviceKey> | null => {
@@ -568,8 +641,7 @@ export const parseDevices = (v: string | undefined): Set<DeviceKey> | null => {
   if (!t) return null;
   const set = new Set<DeviceKey>();
   t.split(/[,;\n]+/).forEach((part) => {
-    const x = part.trim().toLowerCase();
-    const d = DEVICES.find((dv) => dv.label.toLowerCase() === x || dv.th.toLowerCase() === x || dv.key.toLowerCase() === x);
+    const d = deviceOf(part);
     if (d) set.add(d.key);
   });
   return set;
@@ -598,6 +670,24 @@ export const stayDevices = (logs: LogEntry[], bed?: Bed): Set<DeviceKey> | null 
   return known ? set : null;
 };
 
+/** วันที่เริ่มใช้อุปกรณ์ของเคส: แถวไหนบอกว่าใช้ตั้งแต่รับเข้า (ไม่มีวันที่) → ถือว่าตั้งแต่รับเข้า · ไม่งั้นใช้วันแรกสุด */
+export const stayStarts = (logs: LogEntry[]): DeviceStarts => {
+  const undated = new Set<DeviceKey>();
+  const first: DeviceStarts = new Map();
+  logs.forEach((l) => {
+    const keys = parseDevices(l.devices);
+    if (!keys) return;
+    const st = parseDeviceStarts(l.devices);
+    keys.forEach((k) => {
+      const d = st.get(k);
+      if (!d) undated.add(k);
+      else if (!first.has(k) || d < first.get(k)!) first.set(k, d);
+    });
+  });
+  undated.forEach((k) => first.delete(k));
+  return first;
+};
+
 /** การนอน ICU 1 ครั้ง (1 เคส) */
 export interface Stay {
   caseCode: string;
@@ -610,6 +700,8 @@ export interface Stay {
   logs: LogEntry[];
   bed?: Bed;
   devices: Set<DeviceKey> | null;
+  /** วันที่เริ่มใช้อุปกรณ์ระหว่างนอน (ไม่มี = ตั้งแต่รับเข้า) */
+  starts: DeviceStarts;
 }
 
 /** ทุกเคสในทะเบียน: เคสที่จำหน่ายแล้ว + ผู้ป่วยที่ยังอยู่ในเตียง */
@@ -629,6 +721,7 @@ export const allStays = (data: IcuData): Stay[] => {
       event: o.event,
       logs,
       devices: stayDevices(logs),
+      starts: stayStarts(logs),
     });
   });
   occupied(data.beds).forEach((b) => {
@@ -644,6 +737,7 @@ export const allStays = (data: IcuData): Stay[] => {
       logs,
       bed: b,
       devices: stayDevices(logs, b),
+      starts: stayStarts(logs),
     });
   });
   return list.sort((a, b) => a.inAt.localeCompare(b.inAt));
@@ -655,13 +749,30 @@ export const allStays = (data: IcuData): Stay[] => {
  */
 export const deviceCases = (data: IcuData, start: string, end: string, stays: Stay[] = allStays(data)) => {
   const list = stays.filter((s) => s.inAt && s.inAt.slice(0, 10) <= end && (s.outAt === null || s.outAt.slice(0, 10) >= start));
-  const count = Object.fromEntries(DEVICES.map((d) => [d.key, list.filter((s) => s.devices?.has(d.key)).length])) as Record<DeviceKey, number>;
+  // ใช้อุปกรณ์ในช่วงนี้ = เริ่มใช้ (หรือรับเข้าพร้อมอุปกรณ์) ไม่ช้ากว่าวันสุดท้ายของช่วง
+  const used = (s: Stay, k: DeviceKey) => !!s.devices?.has(k) && (s.starts.get(k) ?? s.inAt.slice(0, 10)) <= end;
+  const count = Object.fromEntries(DEVICES.map((d) => [d.key, list.filter((s) => used(s, d.key)).length])) as Record<DeviceKey, number>;
   return { stays: list, count, unknown: list.filter((s) => !s.devices).length, total: list.length };
+};
+
+/** จำนวนผู้ป่วยในเตียงที่ใช้อุปกรณ์แต่ละชนิด ณ วันนั้น (รายงานเวรย้อนหลัง) — ใช้ข้อมูลรายเคส + ที่ติ๊กไว้ในเตียง */
+export const devicesOnBeds = (data: IcuData, beds: Bed[], day: string) => {
+  const stays = allStays(data);
+  const out: Partial<Record<DailyKey, number>> = Object.fromEntries(DEVICE_DAILY.map((k) => [k, 0]));
+  occupied(beds).forEach((b) => {
+    const st = stays.find((x) => x.caseCode === b.caseCode && x.inAt === logTime(b.admittedAt));
+    DEVICES.forEach((dv) => {
+      if (!isDeviceDaily(dv.dailyKey)) return;
+      const viaStay = !!st?.devices?.has(dv.key) && (st.starts.get(dv.key) ?? st.inAt.slice(0, 10)) <= day;
+      if (viaStay || b[dv.key]) out[dv.dailyKey] = (out[dv.dailyKey] ?? 0) + 1;
+    });
+  });
+  return out;
 };
 
 /** ระบุอุปกรณ์ที่เคสใช้ (แก้ย้อนหลัง) → เขียนช่อง "อุปกรณ์ที่ใช้" ทุกแถวของเคสในทะเบียน */
 export const setCaseDevices = (data: IcuData, stay: Pick<Stay, 'logs'>, keys: Iterable<DeviceKey>): ActionResult => {
-  const value = fmtDevices(keys);
+  const value = fmtDevices(keys, stayStarts(stay.logs));
   const ops: SheetOp[] = [];
   // จับคู่ด้วยเลขแถว + รหัสเคส + เวลา ด้วย (ข้อมูลอาจถูกดึงใหม่ระหว่างเปิดหน้าต่าง)
   const id = (l: LogEntry) => `${l.row}|${l.caseCode}|${l.bedNumber}|${logTime(l.timestamp)}|${l.event}`;
@@ -678,9 +789,10 @@ export const setCaseDevices = (data: IcuData, stay: Pick<Stay, 'logs'>, keys: It
 /** อุปกรณ์ของผู้ป่วยในเตียงนี้ตอนนี้ รวมกับที่เคยบันทึกไว้ในทะเบียน (ใช้ตอนย้ายเตียง / จำหน่าย) */
 const usedSoFar = (data: IcuData, bed: Bed) => {
   const admit = admitLogFor(data, bed.bedNumber);
-  const set = (admit && stayDevices(caseLogs(data.logs, admit))) || new Set<DeviceKey>();
+  const logs = admit ? caseLogs(data.logs, admit) : [];
+  const set = stayDevices(logs) || new Set<DeviceKey>();
   bedDevices(bed).forEach((k) => set.add(k));
-  return set;
+  return fmtDevices(set, stayStarts(logs));
 };
 
 /**
@@ -809,7 +921,11 @@ export const updateBed = (data: IcuData, bedNumber: string, patch: Partial<Bed>)
     const stay = new Set(caseLogs(data.logs, admit));
     const had = stayDevices([...stay]) ?? new Set<DeviceKey>(bedDevices(prev));
     const all = new Set([...had, ...bedDevices(bed)]);
-    const devices = all.size > had.size || !parseDevices(admit.devices) ? fmtDevices(all) : undefined;
+    // อุปกรณ์ที่เพิ่งเริ่มใช้ → จำวันที่เริ่ม (นับเป็นผู้ป่วยรายใหม่ของวันนั้น)
+    const starts = stayStarts([...stay]);
+    const today = todayKey();
+    all.forEach((k) => !had.has(k) && admit.timestamp.slice(0, 10) !== today && starts.set(k, today));
+    const devices = all.size > had.size || !parseDevices(admit.devices) ? fmtDevices(all, starts) : undefined;
     // แก้การวินิจฉัยระหว่างนอน → แก้ทุกแถวของเคสในทะเบียน
     const dx = (bed.diagnosis ?? '').trim();
     const dxChanged = dx !== (prev.diagnosis ?? '').trim();
@@ -920,7 +1036,7 @@ export const dischargePatient = (
     acuity: prev.acuity,
     admittedAt: prev.admittedAt,
     note,
-    devices: prev.status === 'occupied' ? fmtDevices(usedSoFar(data, prev)) : '',
+    devices: prev.status === 'occupied' ? usedSoFar(data, prev) : '',
     diagnosis: prev.diagnosis,
   };
   return {
@@ -1010,7 +1126,7 @@ export const editCase = (data: IcuData, out: LogEntry, next: CaseEdit): ActionRe
       caseCode: next.caseCode !== undefined ? next.caseCode.trim() : l.caseCode,
       acuity: next.acuity !== undefined ? next.acuity : l.acuity,
       bedNumber: next.bedNumber && canMoveBed ? next.bedNumber : l.bedNumber,
-      devices: next.devices ? fmtDevices(next.devices) : l.devices,
+      devices: next.devices ? fmtDevices(next.devices, stayStarts(related)) : l.devices,
       diagnosis: next.diagnosis !== undefined ? next.diagnosis.trim() : l.diagnosis,
     };
     const patch: LogPatch = {};
@@ -1060,7 +1176,7 @@ export const movePatient = (data: IcuData, from: string, to: string, note: strin
     acuity: src.acuity,
     admittedAt: src.admittedAt,
     note: [`ย้ายจาก ${from} → ${to}`, note].filter(Boolean).join(' · '),
-    devices: fmtDevices(usedSoFar(data, src)),
+    devices: usedSoFar(data, src),
     diagnosis: src.diagnosis,
   };
   // ส่งชื่อเหตุการณ์เป็นภาษาไทย ให้สคริปต์ทุกเวอร์ชันเขียนลงชีตได้ถูกต้อง
@@ -1071,8 +1187,10 @@ export const movePatient = (data: IcuData, from: string, to: string, note: strin
   };
 };
 
-export const saveDaily = (data: IcuData, rec: DailyRecord): ActionResult => {
-  const { row: _row, ...record } = rec;
+export const saveDaily = (data: IcuData, rec: DailyRecord, omit: DailyKey[] = []): ActionResult => {
+  const { row: _row, ...all } = rec;
+  // ช่องที่คิดจากทะเบียน (เช่น อุปกรณ์รายใหม่) ไม่เขียนทับค่าในชีต
+  const record = Object.fromEntries(Object.entries(all).filter(([k]) => !omit.includes(k as DailyKey))) as typeof all;
   return { next: { ...data, daily: putDaily(data.daily, rec) }, ops: [{ type: 'upsertDaily', record }] };
 };
 
@@ -1256,10 +1374,8 @@ export const monthlySummary = (data: IcuData, ym: string) => {
     deaths: sum('deathCount'),
     discharges: outs.filter((l) => l.event === 'home').length,
     patientDays,
-    ventilatorDays: sum('ventilatorCount'),
     /** ผู้ป่วยที่ใช้อุปกรณ์ (ราย · นับ 1 ครั้งต่อการนอน 1 ครั้ง) */
     devicePatients: deviceCases(data, `${ym}-01`, `${ym}-31`),
-    ventilatorRate: patientDays ? Math.round((sum('ventilatorCount') / patientDays) * 100) : 0,
     occupancy,
     alos: Math.round(alos * 10) / 10,
     peak,

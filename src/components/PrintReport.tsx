@@ -1,6 +1,6 @@
 import { ACUITY_META, DEVICES, EVENT_META, HOSPITAL, INDICATORS, STATUS_META, UNIT } from '../lib/constants';
 import { fmtDateLong, fmtDateShort, fmtDateTime, fmtDayMonth, fmtMonth, shiftDate, todayKey } from '../lib/date';
-import { countsFromBeds, emptyDaily, findDaily, monthlySummary } from '../lib/logic';
+import { censusFromBeds, emptyDaily, findDaily, monthlySummary } from '../lib/logic';
 import { computeStats, fmtStat, STAT_DEFS, statsFor, dischargeBreakdown } from '../lib/stats';
 import { useStore } from '../lib/store';
 import type { LogEntry } from '../types';
@@ -114,7 +114,7 @@ export function PrintReport({ job, mode = 'print' }: { job: PrintJob; mode?: 'pr
   function Daily({ date }: { date: string }) {
     const rec = findDaily(data.daily, date) ?? {
       ...emptyDaily(date),
-      ...(date === todayKey() ? countsFromBeds(data.beds) : {}),
+      ...(date === todayKey() ? censusFromBeds(data.beds) : {}),
     };
     const trend = Array.from({ length: 14 }, (_, i) => {
       const d = shiftDate(date, i - 13);
@@ -369,7 +369,7 @@ export function PrintReport({ job, mode = 'print' }: { job: PrintJob; mode?: 'pr
       ['เสียชีวิต', `${s.deaths} ราย`],
       ['ยกยอดเดือนถัดไป', `${s.carries} ราย`],
       ['ผู้ป่วยใช้ Ventilator', `${s.devicePatients.count.onVentilator} ราย`],
-      ['Ventilator utilization', `${s.ventilatorRate}%`],
+      ['ผู้ป่วยใช้ Foley', `${s.devicePatients.count.hasFoley} ราย`],
       ['ผู้ป่วยสูงสุดต่อวัน', `${s.peak?.totalInWard ?? 0} ราย`],
     ];
     // แบ่งทะเบียนเป็นหน้าตามความสูงโดยประมาณ (หมายเหตุยาวขึ้นบรรทัดใหม่) ให้ทุกหน้าพอดีกระดาษโดยไม่ต้องย่อ
@@ -439,7 +439,7 @@ export function PrintReport({ job, mode = 'print' }: { job: PrintJob; mode?: 'pr
             </>
           )}
         </Page>
-        <Page title={`${INDICATORS.length} ตัวชี้วัดรายวัน · แถวรวมของอุปกรณ์ (*) นับเป็นราย`} ym={ym}>
+        <Page title={`${INDICATORS.length} ตัวชี้วัดรายวัน · อุปกรณ์การแพทย์ = ผู้ป่วยรายใหม่ที่เริ่มใช้ (ราย)`} ym={ym}>
           {s.days.length > 0 && (
             <section className={landscape ? 'mb-2' : 'mb-4'}>
               <h2 className="mb-1 text-[12px] font-semibold">รับเข้า–ออก และผู้ป่วยในวอร์ดรายวัน</h2>
@@ -487,11 +487,11 @@ export function PrintReport({ job, mode = 'print' }: { job: PrintJob; mode?: 'pr
                 <tr>
                   <td className={`${td} font-semibold`}>รวม</td>
                   {INDICATORS.map((i) => {
-                    // อุปกรณ์ทางการแพทย์: นับเป็นราย (1 คน = 1 ราย) ไม่ใช่ผลรวมรายวัน
+                    // อุปกรณ์ทางการแพทย์: จำนวนผู้ป่วย (1 คน = 1 ราย) ของเดือน
                     const dev = i.group === 'device' ? DEVICES.find((d) => d.dailyKey === i.key) : undefined;
                     return (
                       <td key={i.key} className={`${td} pr-1 text-right font-semibold`}>
-                        {dev ? `${s.devicePatients.count[dev.key]}*` : s.days.reduce((a, d) => a + d[i.key], 0)}
+                        {dev ? s.devicePatients.count[dev.key] : s.days.reduce((a, d) => a + d[i.key], 0)}
                       </td>
                     );
                   })}

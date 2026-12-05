@@ -4,7 +4,7 @@ import type { DailyRecord } from '../types';
 import { DEVICES, INDICATORS, type IndicatorGroup } from '../lib/constants';
 import { fmtDateLong, fmtDateShort, fmtDayMonth, shiftDate, todayKey } from '../lib/date';
 import { INDICATOR_ICON } from '../lib/icons';
-import { countsFromBeds, deviceCases, emptyDaily, findDaily, FLOW_KEYS, registerMonths, saveDaily } from '../lib/logic';
+import { censusFromBeds, DEVICE_DAILY, deviceCases, emptyDaily, findDaily, FLOW_KEYS, registerMonths, saveDaily } from '../lib/logic';
 import { sheetLink } from '../lib/sheetApi';
 import { useStore } from '../lib/store';
 import { deviceCaseSlices, sumSlices } from '../lib/breakdowns';
@@ -28,12 +28,12 @@ const SERIES: Record<IndicatorGroup, SeriesDef[]> = {
     { key: 'carryCount', label: 'ยกยอด', kind: 'bar' },
   ],
   device: [
-    { key: 'ventilatorCount', label: 'Ventilator', kind: 'line' },
-    { key: 'highFlowCount', label: 'High flow', kind: 'line' },
-    { key: 'cannulaCount', label: 'Cannula', kind: 'line' },
-    { key: 'cLineCount', label: 'C-Line', kind: 'line' },
-    { key: 'foleyCount', label: 'Foley', kind: 'line' },
-    { key: 'ivHlCount', label: 'IV/HL', kind: 'line' },
+    { key: 'ventilatorCount', label: 'Ventilator', kind: 'bar' },
+    { key: 'highFlowCount', label: 'High flow', kind: 'bar' },
+    { key: 'cannulaCount', label: 'Cannula', kind: 'bar' },
+    { key: 'cLineCount', label: 'C-Line', kind: 'bar' },
+    { key: 'foleyCount', label: 'Foley', kind: 'bar' },
+    { key: 'ivHlCount', label: 'IV/HL', kind: 'bar' },
   ],
   quality: [
     { key: 'mdrCount', label: 'MDR', kind: 'bar' },
@@ -74,7 +74,7 @@ export function Indicators({
   const stored = findDaily(data.daily, date);
   const record: DailyRecord = stored ?? {
     ...emptyDaily(date),
-    ...(date === today ? countsFromBeds(data.beds) : {}),
+    ...(date === today ? censusFromBeds(data.beds) : {}),
   };
 
   useEffect(() => {
@@ -87,7 +87,7 @@ export function Indicators({
     setEditing(true);
   };
   const save = () => {
-    void commit((d) => saveDaily(d, draft), `บันทึกตัวชี้วัด ${fmtDateShort(draft.date)} แล้ว`);
+    void commit((d) => saveDaily(d, draft, fromLog ? DEVICE_DAILY : []), `บันทึกตัวชี้วัด ${fmtDateShort(draft.date)} แล้ว`);
     setEditing(false);
   };
 
@@ -193,7 +193,7 @@ export function Indicators({
               <>
                 <Button
                   variant="ghost"
-                  onClick={() => setDraft((d) => ({ ...d, ...countsFromBeds(data.beds) }))}
+                  onClick={() => setDraft((d) => ({ ...d, ...censusFromBeds(data.beds) }))}
                   title="ผู้ป่วยในวอร์ดและจำนวนอุปกรณ์ ตามผังเตียงตอนนี้"
                 >
                   เติมจากผังเตียง
@@ -235,7 +235,8 @@ export function Indicators({
                   const prev = findDaily(data.daily, shiftDate(date, -1));
                   const diff = prev ? shown[i.key] - prev[i.key] : null;
                   // เดือนที่มีทะเบียน: ยอดรับ-จำหน่ายนับจากทะเบียนอัตโนมัติ (แก้ที่ทะเบียนหน้ารายเดือน)
-                  const fromRegister = FLOW_KEYS.includes(i.key) && fromLog;
+                  const isDevice = DEVICE_DAILY.includes(i.key);
+                  const fromRegister = (FLOW_KEYS.includes(i.key) || isDevice) && fromLog;
                   return (
                     <div key={i.key} className="well min-w-0 p-4">
                       <div className="flex items-center justify-between gap-2">
@@ -259,7 +260,9 @@ export function Indicators({
                           )}
                         </p>
                       )}
-                      <p className="truncate text-[12px] text-ink-3">{fromRegister && editing ? 'นับจากทะเบียนรับ-จำหน่าย' : i.th}</p>
+                      <p className="truncate text-[12px] text-ink-3">
+                        {fromRegister && editing ? (isDevice ? 'นับจากอุปกรณ์รายเคสในทะเบียน' : 'นับจากทะเบียนรับ-จำหน่าย') : isDevice ? 'ผู้ป่วยรายใหม่ที่เริ่มใช้' : i.th}
+                      </p>
                     </div>
                   );
                 })}
@@ -320,7 +323,7 @@ export function Indicators({
                 );
               })}
             </div>
-            <p className="mt-3 text-[12px] text-ink-3">กราฟด้านล่าง = จำนวนผู้ป่วยที่ใช้อุปกรณ์ในแต่ละวัน</p>
+            <p className="mt-3 text-[12px] text-ink-3">กราฟด้านล่าง = ผู้ป่วยรายใหม่ที่เริ่มใช้อุปกรณ์ในแต่ละวัน (คนเดิมไม่นับซ้ำ)</p>
           </div>
         )}
         {chartType === 'pie' ? (

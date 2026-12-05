@@ -4,7 +4,7 @@ import { DEVICES, EVENT_META, HOSPITAL, INDICATORS, STATUS_META, UNIT } from '..
 import { fmtDateLong, fmtDateShort, fmtDateTime, fmtDayMonth, shiftDate, todayKey } from '../lib/date';
 import { type View } from '../lib/hooks';
 import { DEVICE_ICON, EVENT_ICON, INDICATOR_ICON } from '../lib/icons';
-import { countsFromBeds, emptyDaily, findDaily, occupied, updateBed } from '../lib/logic';
+import { censusFromBeds, emptyDaily, findDaily, occupied, updateBed } from '../lib/logic';
 import { sheetLink } from '../lib/sheetApi';
 import { useStore } from '../lib/store';
 import type { DailyKey } from '../types';
@@ -41,7 +41,7 @@ export function Overview({
   const cleaning = beds.filter((b) => b.status === 'cleaning').length;
 
   // แถวของวันนี้ในแท็บ Daily (ถ้ายังไม่มี คำนวณจากผังเตียงปัจจุบัน)
-  const todayRec = findDaily(data.daily, today) ?? { ...emptyDaily(today), ...countsFromBeds(beds) };
+  const todayRec = findDaily(data.daily, today) ?? { ...emptyDaily(today), ...censusFromBeds(beds) };
   const yesterday = findDaily(data.daily, shiftDate(today, -1));
 
   /** 14 วันล่าสุดของตัวชี้วัดหนึ่ง — วันนี้ใช้ค่าจากผังเตียงสด */
@@ -154,7 +154,7 @@ export function Overview({
               </span>
             </p>
             <div className="mt-auto pt-4">
-              <Sparkline values={series('ventilatorCount')} max={total} label="Ventilator 14 วัน" />
+              <Sparkline values={series('ventilatorCount')} max={total} label="Ventilator รายใหม่ 14 วัน" />
               <p className="mt-1 text-[11px] text-ink-3">14 วันล่าสุด</p>
             </div>
           </Tile>

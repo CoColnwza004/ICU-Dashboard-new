@@ -1,4 +1,4 @@
-import { Activity, Download, Gauge, Printer, Ambulance, ArrowUpRight, BedDouble, ChevronRight, ArrowRightLeft, Clock, Forward, HeartCrack, House, ListChecks, Pencil, Plus, Repeat, Trash2, Timer, UserPlus } from 'lucide-react';
+import { Activity, Download, Printer, Ambulance, ArrowUpRight, BedDouble, ChevronRight, ArrowRightLeft, Clock, Forward, HeartCrack, House, ListChecks, Pencil, Plus, Repeat, Trash2, Timer, UserPlus } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { ACUITIES, DEVICES, EVENT_META, INDICATORS } from '../lib/constants';
 import { fmtDateLong, fmtDateShort, fmtDateTime, fmtDayMonth, fmtMonth, parseLocalDateTime, toLocalDateTime } from '../lib/date';
@@ -117,7 +117,6 @@ export function Monthly({
     { label: 'Refer', value: s.refers, unit: 'ราย', Icon: Ambulance },
     { label: 'เสียชีวิต', value: s.deaths, unit: 'ราย', Icon: HeartCrack },
     { label: 'ยกยอดเดือนถัดไป', value: s.carries, unit: 'ราย', Icon: Forward },
-    { label: 'Ventilator utilization', value: s.ventilatorRate, unit: '%', Icon: Gauge },
     { label: 'ADC · ผู้ป่วยเฉลี่ยต่อวัน', value: fmtStat(st.values.adc), unit: 'ราย/วัน', Icon: Activity },
     { label: 'ALOS · วันนอนเฉลี่ย', value: fmtStat(st.values.alos), unit: 'วัน', Icon: Clock },
     { label: 'BOR · อัตราครองเตียง', value: fmtStat(st.values.bor), unit: '%', Icon: BedDouble },

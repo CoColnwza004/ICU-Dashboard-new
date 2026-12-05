@@ -4,7 +4,7 @@ import type { Bed } from '../types';
 import { ACUITY_META, DEVICES, EVENT_META, HOSPITAL, STATUS_META, UNIT } from '../lib/constants';
 import { daysBetween, fmtDateLong, fmtDateTime, fmtMonth, todayKey } from '../lib/date';
 import { DEVICE_ICON, EVENT_ICON } from '../lib/icons';
-import { countsFromBeds, emptyDaily, findDaily, occupied } from '../lib/logic';
+import { countsFromBeds, occupied } from '../lib/logic';
 import { fmtStat, STAT_DEFS, statsFor } from '../lib/stats';
 import { useStore } from '../lib/store';
 import { DutyCard } from './DutyCard';
@@ -112,7 +112,8 @@ export function WallView({ onExit }: { onExit: () => void }) {
   const cleaning = beds.filter((b) => b.status === 'cleaning').length;
   const vent = occ.filter((b) => b.onVentilator).length;
   const critical = occ.filter((b) => b.acuity === 'Critical').length;
-  const todayRec = findDaily(data.daily, today) ?? { ...emptyDaily(today), ...countsFromBeds(beds) };
+  // จอติดผนัง: จำนวนผู้ป่วยที่ใช้อุปกรณ์อยู่ตอนนี้ (นับเป็นราย)
+  const inUse = countsFromBeds(beds);
   const st = statsFor(data, ym);
   const recent = useMemo(
     () => [...data.logs].sort((a, b) => b.timestamp.localeCompare(a.timestamp)).slice(0, 4),
@@ -229,7 +230,7 @@ export function WallView({ onExit }: { onExit: () => void }) {
 
           {/* อุปกรณ์ + สถิติเตียง */}
           <div className="card shrink-0 p-[1.8vmin]">
-            <PanelTitle>อุปกรณ์ · วันนี้</PanelTitle>
+            <PanelTitle>อุปกรณ์ · ผู้ป่วยที่ใช้อยู่ตอนนี้</PanelTitle>
             <div className="grid grid-cols-5 gap-[0.7vmin]">
               {DEVICES.map((dv) => {
                 const Icon = DEVICE_ICON[dv.key];
@@ -239,7 +240,7 @@ export function WallView({ onExit }: { onExit: () => void }) {
                       <Icon className="size-[1.1em] shrink-0 text-ink-3" strokeWidth={1.8} />
                       {dv.label}
                     </p>
-                    <p className="num text-[clamp(16px,2.4vmin,34px)] leading-tight font-semibold">{todayRec[dv.dailyKey]}</p>
+                    <p className="num text-[clamp(16px,2.4vmin,34px)] leading-tight font-semibold">{inUse[dv.dailyKey] ?? 0}</p>
                   </div>
                 );
               })}

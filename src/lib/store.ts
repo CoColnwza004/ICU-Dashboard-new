@@ -117,7 +117,13 @@ export function useIcuStore() {
   const [data, setData] = useState<IcuData>(() => {
     const stored = read<Partial<IcuData>>(DATA_KEY, initialData());
     // ยังไม่เชื่อมชีต: เติมเตียงให้ครบ 8 เตียง · เชื่อมแล้ว: ชีตเป็นตัวกำหนดจำนวนเตียง
-    return config.url ? ({ ...initialData(), ...stored } as IcuData) : upgradeLocalData(stored);
+    const loaded = config.url ? ({ ...initialData(), ...stored } as IcuData) : upgradeLocalData(stored);
+    // ยอดที่คิดจากทะเบียน (รับ-จำหน่าย · ผู้ป่วยรายใหม่ที่ใช้อุปกรณ์) ตั้งแต่เปิดหน้า
+    try {
+      return syncFlowFromLogs(loaded).data;
+    } catch {
+      return loaded;
+    }
   });
   const [meta, setMeta] = useState<SheetMeta | null>(() => (config.url ? read(META_KEY, null) : null));
   const [state, setState] = useState<SyncState>(config.url ? 'connecting' : 'local');
@@ -416,10 +422,12 @@ export function useIcuStore() {
 
   const commit = useCallback(
     (fn: (d: IcuData) => ActionResult, okText?: string) => {
-      const { next, ops } = fn(dataRef.current);
+      const res = fn(dataRef.current);
+      // ยอดรายวันที่คิดจากทะเบียน (รับ-จำหน่าย · ผู้ป่วยรายใหม่ที่ใช้อุปกรณ์) อัปเดตทันที
+      const next = syncFlowFromLogs(res.next).data;
       dataRef.current = next;
       setData(next);
-      return send(ops, okText);
+      return send(res.ops, okText);
     },
     [send],
   );

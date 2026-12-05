@@ -5,7 +5,7 @@ import type { Bed, DailyKey, IcuData } from '../types';
 import { ACUITY_META, DEVICES, HOSPITAL, STATUS_META, UNIT } from '../lib/constants';
 import { daysBetween, fmtDateLong, fmtMonth, parseLocalDateTime, toLocalDateTime } from '../lib/date';
 import { DEVICE_ICON, EVENT_ICON } from '../lib/icons';
-import { bedsAt, countsFromBeds, findDaily, flowBetween, flowCounts, normalizeBed, occupied, reconcileBeds } from '../lib/logic';
+import { bedsAt, countsFromBeds, devicesOnBeds, findDaily, flowBetween, flowCounts, normalizeBed, occupied, reconcileBeds } from '../lib/logic';
 import { fetchShift, type ShiftRow } from '../lib/sheetApi';
 import { exportPdf, exportPng } from '../lib/pdf';
 import { isNurse, ratioText, realName, SHIFTS, shiftWindow, shiftWindowFor, teamOn, type ShiftKey } from '../lib/roster';
@@ -80,7 +80,7 @@ export const pastSource = (data: IcuData, date: string, shift: ShiftKey, snap?: 
         const lastMinute = toLocalDateTime(new Date(w.endAt.getTime() - 60_000));
         const { beds, changed } = reconcileBeds(saved, data.logs, lastMinute);
         const daily = changed ? findDaily(data.daily, date) : undefined;
-        const devices = daily ? Object.fromEntries(DEVICES.map((d) => [d.dailyKey, daily[d.dailyKey]])) : countsFromBeds(beds);
+        const devices = { ...(daily ? Object.fromEntries(DEVICES.map((d) => [d.dailyKey, daily[d.dailyKey]])) : countsFromBeds(beds)), ...devicesOnBeds(data, beds, date) };
         return { date, shift, at: changed ? w.endAt : savedAt, beds, devices, mode: 'snapshot', adjusted: changed };
       }
     } catch {
@@ -89,7 +89,8 @@ export const pastSource = (data: IcuData, date: string, shift: ShiftKey, snap?: 
   }
   const beds = bedsAt(data, w.end);
   const daily = findDaily(data.daily, date);
-  const devices = daily ? Object.fromEntries(DEVICES.map((d) => [d.dailyKey, daily[d.dailyKey]])) : countsFromBeds(beds);
+  // อุปกรณ์การแพทย์: นับผู้ป่วยที่อยู่ในเวรนั้นจากข้อมูลรายเคส (ไม่ใช้ยอดรายวันซึ่งเป็นผู้ป่วยรายใหม่)
+  const devices = { ...(daily ? Object.fromEntries(DEVICES.map((d) => [d.dailyKey, daily[d.dailyKey]])) : countsFromBeds(beds)), ...devicesOnBeds(data, beds, date) };
   return { date, shift, at: w.endAt, beds, devices, mode: 'reconstructed' };
 };
 
