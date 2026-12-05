@@ -1,8 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { IcuData, SheetMeta, SheetOp, SyncState } from '../types';
-import { initialData, normalizeData, syncFlowFromLogs, upgradeLocalData, type ActionResult } from './logic';
+import { initialData, normalizeData, syncFlowFromLogs, upgradeLocalData, withoutDiagnosis, type ActionResult } from './logic';
 import { DEFAULT_SHEETS_API_URL, LEGACY_SHEETS_API_URLS } from '../config';
-import { ApiError, changePin as apiChangePin, fetchSnapshot, postOps, verifyPin, type SheetConfig, type Snapshot } from './sheetApi';
+import { ApiError, changePin as apiChangePin, fetchSnapshot, fetchStaffSnapshot, postOps, verifyPin, type SheetConfig, type Snapshot } from './sheetApi';
 
 const CONFIG_KEY = 'icu.sheet.config.v2';
 const DATA_KEY = 'icu.data.v2';
@@ -179,6 +179,10 @@ export function useIcuStore() {
     writeSession(null);
     pinRef.current = null;
     setPinState(null);
+    // การวินิจฉัยเห็นได้เฉพาะเจ้าหน้าที่ → ล้างออกจากเครื่องทันทีที่ออกจากระบบ
+    lastPrint.current = '';
+    dataRef.current = withoutDiagnosis(dataRef.current);
+    setData(dataRef.current);
     setMeta((m) => (m ? { ...m, spreadsheetId: '', spreadsheetUrl: '' } : m));
   }, []);
 
@@ -227,17 +231,31 @@ export function useIcuStore() {
     try {
       const full = pollCount.current % TEAM_EVERY === 0;
       pollCount.current += 1;
-      const snap = await fetchSnapshot(cfg, full ? undefined : 'core');
+      // เจ้าหน้าที่: ดึงผ่านรหัส (ได้การวินิจฉัยด้วย) · ทั่วไป: อ่านอย่างเดียว ไม่มีการวินิจฉัย
+      const staffPin = pinRef.current;
+      const parts = full ? undefined : 'core';
+      const snap = staffPin
+        ? await fetchStaffSnapshot(cfg, staffPin, parts).catch((e) => {
+            // รหัสถูกล็อกชั่วคราว (มีคนใส่ผิดหลายครั้ง) → อ่านแบบทั่วไปไปก่อน
+            if (e instanceof ApiError && e.code === 'locked') return fetchSnapshot(cfg, parts);
+            throw e;
+          })
+        : await fetchSnapshot(cfg, parts);
+      if (staffPin && pinRef.current !== staffPin) return;
       // เริ่มพิมพ์ระหว่างรอข้อมูล → ทิ้งรอบนี้ไป (รอบถัดไปหลังพิมพ์เสร็จจะได้ข้อมูลล่าสุดเอง)
       if (pending.current === 0 && configRef.current.url === cfg.url && !userIsTyping()) applySnapshot(snap);
       else pollCount.current = 0;
     } catch (e) {
+      if (e instanceof ApiError && e.code === 'wrong pin') {
+        logoutLocal();
+        notify({ phase: 'error', text: 'รหัสเจ้าหน้าที่ถูกเปลี่ยนแล้ว', detail: 'กรุณาเข้าสู่ระบบใหม่' });
+      }
       setState(navigator.onLine ? 'error' : 'offline');
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       inFlight.current = false;
     }
-  }, [applySnapshot]);
+  }, [applySnapshot, logoutLocal, notify]);
 
   // Real-time polling: ทุก POLL_MS ขณะหน้าเว็บเปิดอยู่ + ทันทีเมื่อกลับมาที่แท็บ
   useEffect(() => {

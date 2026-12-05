@@ -106,6 +106,9 @@ async function post(cfg: SheetConfig, body: Record<string, unknown>): Promise<Sn
 /** บันทึกข้อมูล (ต้องมีรหัสเจ้าหน้าที่) */
 export const postOps = (cfg: SheetConfig, pin: string, ops: SheetOp[]) => post(cfg, { pin, ops });
 
+/** ดึงข้อมูลแบบเจ้าหน้าที่ (มีการวินิจฉัย) · parts='core' = เฉพาะข้อมูลที่เปลี่ยนบ่อย */
+export const fetchStaffSnapshot = (cfg: SheetConfig, pin: string, parts?: 'core') => post(cfg, { pin, action: 'pull', parts });
+
 /** ตรวจรหัสเจ้าหน้าที่ → ได้ข้อมูลทั้งหมดพร้อมลิงก์ชีต */
 export const verifyPin = (cfg: SheetConfig, pin: string) => post(cfg, { pin, action: 'verify' });
 

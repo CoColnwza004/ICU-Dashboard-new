@@ -1,7 +1,7 @@
 import { ArrowUpRight, ChevronLeft, ChevronRight, Download, Printer } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import type { DailyRecord } from '../types';
-import { INDICATORS, type IndicatorGroup } from '../lib/constants';
+import { DEVICES, INDICATORS, type IndicatorGroup } from '../lib/constants';
 import { fmtDateLong, fmtDateShort, fmtDayMonth, shiftDate, todayKey } from '../lib/date';
 import { INDICATOR_ICON } from '../lib/icons';
 import { countsFromBeds, deviceCases, emptyDaily, findDaily, FLOW_KEYS, registerMonths, saveDaily } from '../lib/logic';
@@ -115,7 +115,7 @@ export function Indicators({
 
   // อุปกรณ์: นับผู้ป่วยเป็นราย (1 คน = 1 ราย ไม่ว่าจะใช้กี่วัน) ในช่วงที่เลือก
   const devicePatients = useMemo(
-    () => (group === 'device' && chartType === 'pie' ? deviceCases(data, shiftDate(today, -Number(range) + 1), today) : null),
+    () => (group === 'device' ? deviceCases(data, shiftDate(today, -Number(range) + 1), today) : null),
     [data, group, chartType, range, today],
   );
 
@@ -300,9 +300,32 @@ export function Indicators({
             <Segmented options={CHART_TYPES} value={chartType} onChange={setChartType} size="sm" label="รูปแบบกราฟ" />
           </div>
         </div>
+        {devicePatients && chartType !== 'pie' && (
+          <div className="mb-6">
+            <p className="mb-2 text-[13px] text-ink-2">
+              ผู้ป่วยที่ใช้อุปกรณ์ใน {range} วันนี้ · <span className="font-medium text-ink">นับเป็นราย</span> (1 คน = 1 ราย ไม่ว่าจะใช้กี่วัน)
+              {devicePatients.unknown > 0 && <span className="text-warn"> · ยังไม่ระบุอุปกรณ์ {devicePatients.unknown} เคส</span>}
+            </p>
+            <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
+              {SERIES.device.map((x) => {
+                const dev = DEVICES.find((d) => d.dailyKey === x.key)!;
+                return (
+                  <div key={x.key} className="well px-3 py-2.5">
+                    <p className="truncate text-[12px] text-ink-2">{x.label}</p>
+                    <p className="num text-[22px] leading-tight font-semibold">
+                      {devicePatients.count[dev.key]}
+                      <span className="ml-1 text-[12px] font-normal text-ink-3">ราย</span>
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+            <p className="mt-3 text-[12px] text-ink-3">กราฟด้านล่าง = จำนวนผู้ป่วยที่ใช้อุปกรณ์ในแต่ละวัน</p>
+          </div>
+        )}
         {chartType === 'pie' ? (
           <div className="py-2">
-            {devicePatients ? (
+            {devicePatients && chartType === 'pie' ? (
               <DonutChart
                 size={240}
                 centerLabel="เคสในช่วงนี้"
@@ -325,7 +348,7 @@ export function Indicators({
             <p className="mt-4 text-[12px] text-ink-3">
               {group === 'flow'
                 ? 'รวมจำนวนครั้งในช่วงที่เลือก (ไม่รวมยอดผู้ป่วยคงค้างในวอร์ด)'
-                : devicePatients
+                : devicePatients && chartType === 'pie'
                   ? `ผู้ป่วยที่ใช้อุปกรณ์ในช่วงที่เลือก นับ 1 รายต่อผู้ป่วย 1 คน ไม่ว่าจะใช้กี่วัน${devicePatients.unknown ? ` · ยังไม่ระบุอุปกรณ์ ${devicePatients.unknown} เคส (ระบุได้ที่หน้ารายเดือน)` : ''}`
                   : 'รวมผู้ป่วย-วันในช่วงที่เลือก เช่น MDR 10 = ผู้ป่วยรวม 10 วัน'}
             </p>

@@ -32,6 +32,7 @@ export const emptyPatient = (): Omit<Bed, 'bedNumber' | 'status' | 'updatedAt' |
   ageGroup: '',
   gender: '',
   admittedAt: '',
+  diagnosis: '',
   clinicalGoals: '',
   onVentilator: false,
   hasCLine: false,
@@ -151,6 +152,7 @@ export const normalizeBed = (r: Raw): Bed => {
     ageGroup: str(r.ageGroup),
     gender: toGender(r.gender),
     admittedAt: str(r.admittedAt),
+    diagnosis: str(r.diagnosis),
     clinicalGoals: str(r.clinicalGoals),
     updatedAt: str(r.updatedAt),
     row: typeof r.row === 'number' ? r.row : undefined,
@@ -189,6 +191,7 @@ export const normalizeLog = (r: Raw): LogEntry => ({
   admittedAt: logStamp(r.admittedAt),
   note: str(r.note),
   devices: str(r.devices),
+  diagnosis: str(r.diagnosis),
   row: typeof r.row === 'number' ? r.row : undefined,
 });
 
@@ -388,7 +391,7 @@ const bedOp = (bed: Bed): SheetOp => {
 export type PatientInput = Pick<
   Bed,
   'caseCode' | 'acuity' | 'ageGroup' | 'gender' | 'clinicalGoals' | (typeof DEVICES)[number]['key']
-> & { admittedAt?: string };
+> & { admittedAt?: string; diagnosis?: string };
 
 /**
  * ปรับสถานะเตียงที่บันทึกไว้ ณ เวลา `at` ให้ตรงกับทะเบียน (รวมรายการที่บันทึกย้อนหลังภายหลัง):
@@ -502,6 +505,7 @@ export const admitPatient = (data: IcuData, bedNumber: string, p: PatientInput, 
     admittedAt,
     note: [bed.clinicalGoals, mark].filter(Boolean).join(' · '),
     devices: fmtDevices(bedDevices(bed)),
+    diagnosis: bed.diagnosis.trim(),
   };
   return {
     next: { ...data, beds, daily: past.daily, logs: [...data.logs, entry] },
@@ -764,13 +768,14 @@ export interface PastCase {
   note: string;
   devices: Partial<Record<DeviceKey, boolean>>;
   backfill: boolean;
+  diagnosis?: string;
 }
 
 /** เพิ่มเคสที่ลืมบันทึกทั้งรับเข้าและจำหน่าย (ผู้ป่วยออกไปแล้ว) → ทะเบียน 2 แถว + ยอดรายวันของวันเหล่านั้น */
 export const addPastCase = (data: IcuData, c: PastCase): ActionResult => {
   const admittedAt = logTime(c.admittedAt);
   const outAt = logTime(c.outAt);
-  const base = { bedNumber: c.bedNumber, caseCode: c.caseCode.trim(), acuity: c.acuity, admittedAt };
+  const base = { bedNumber: c.bedNumber, caseCode: c.caseCode.trim(), acuity: c.acuity, admittedAt, diagnosis: (c.diagnosis ?? '').trim() };
   const used = DEVICES.filter((d) => c.devices[d.key]).map((d) => d.label);
   const admitNote = c.backfill ? `${BACKFILL_MARK}${used.length ? ` (อุปกรณ์: ${used.join(', ')})` : ''}` : 'บันทึกย้อนหลัง';
   const devices = fmtDevices(DEVICES.filter((d) => c.devices[d.key]).map((d) => d.key));
@@ -801,13 +806,22 @@ export const updateBed = (data: IcuData, bedNumber: string, patch: Partial<Bed>)
   const sameCase = prev.status === 'occupied' && bed.status === 'occupied' && prev.caseCode === bed.caseCode && logTime(prev.admittedAt) === logTime(bed.admittedAt);
   const admit = sameCase ? admitLogFor(data, bedNumber) : undefined;
   if (admit) {
-    const had = stayDevices(caseLogs(data.logs, admit)) ?? new Set<DeviceKey>(bedDevices(prev));
+    const stay = new Set(caseLogs(data.logs, admit));
+    const had = stayDevices([...stay]) ?? new Set<DeviceKey>(bedDevices(prev));
     const all = new Set([...had, ...bedDevices(bed)]);
-    const value = fmtDevices(all);
-    if (all.size > had.size || !parseDevices(admit.devices)) {
-      logs = data.logs.map((l) => (l === admit ? { ...l, devices: value } : l));
-      if (admit.row) ops.push({ type: 'updateLog', row: admit.row, caseCode: admit.caseCode, bedNumber: admit.bedNumber, patch: { devices: value } });
-    }
+    const devices = all.size > had.size || !parseDevices(admit.devices) ? fmtDevices(all) : undefined;
+    // แก้การวินิจฉัยระหว่างนอน → แก้ทุกแถวของเคสในทะเบียน
+    const dx = (bed.diagnosis ?? '').trim();
+    const dxChanged = dx !== (prev.diagnosis ?? '').trim();
+    logs = data.logs.map((l) => {
+      if (!stay.has(l)) return l;
+      const patch: LogPatch = {};
+      if (devices && l === admit) patch.devices = devices;
+      if (dxChanged && (l.diagnosis ?? '') !== dx) patch.diagnosis = dx;
+      if (!Object.keys(patch).length) return l;
+      if (l.row) ops.push({ type: 'updateLog', row: l.row, caseCode: l.caseCode, bedNumber: l.bedNumber, patch });
+      return { ...l, ...patch };
+    });
   }
   return { next: { ...data, beds, logs, daily: today.daily }, ops };
 };
@@ -841,6 +855,23 @@ export const parseOutNote = (note: string): OutDetail => {
   return out;
 };
 /** ชื่อโรงพยาบาล / ตึกที่เคยกรอก (ล่าสุดก่อน) */
+/** การวินิจฉัยที่เคยบันทึก (ใช้เป็นตัวเลือกพิมพ์เร็ว) เรียงตามที่ใช้บ่อย */
+export const pastDiagnoses = (data: Pick<IcuData, 'logs' | 'beds'>) => {
+  const n = new Map<string, number>();
+  [...data.logs.map((l) => l.diagnosis ?? ''), ...data.beds.map((b) => b.diagnosis ?? '')].forEach((x) => {
+    const t = x.trim();
+    if (t) n.set(t, (n.get(t) ?? 0) + 1);
+  });
+  return [...n.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([k]) => k);
+};
+
+/** ล้างการวินิจฉัยออกจากข้อมูลในเครื่อง (ออกจากระบบเจ้าหน้าที่) */
+export const withoutDiagnosis = (data: IcuData): IcuData => ({
+  ...data,
+  beds: data.beds.map((b) => (b.diagnosis ? { ...b, diagnosis: '' } : b)),
+  logs: data.logs.map((l) => (l.diagnosis ? { ...l, diagnosis: '' } : l)),
+});
+
 export const pastDestinations = (logs: LogEntry[], key: 'hospital' | 'unit') => {
   const seen = new Set<string>();
   [...logs]
@@ -890,6 +921,7 @@ export const dischargePatient = (
     admittedAt: prev.admittedAt,
     note,
     devices: prev.status === 'occupied' ? fmtDevices(usedSoFar(data, prev)) : '',
+    diagnosis: prev.diagnosis,
   };
   return {
     next: { ...data, beds, daily, logs: [...data.logs, entry] },
@@ -952,6 +984,7 @@ export interface CaseEdit {
   bedNumber?: string;
   /** อุปกรณ์ที่ใช้ระหว่างนอน (เขียนทุกแถวของเคส) */
   devices?: DeviceKey[];
+  diagnosis?: string;
 }
 
 /**
@@ -978,6 +1011,7 @@ export const editCase = (data: IcuData, out: LogEntry, next: CaseEdit): ActionRe
       acuity: next.acuity !== undefined ? next.acuity : l.acuity,
       bedNumber: next.bedNumber && canMoveBed ? next.bedNumber : l.bedNumber,
       devices: next.devices ? fmtDevices(next.devices) : l.devices,
+      diagnosis: next.diagnosis !== undefined ? next.diagnosis.trim() : l.diagnosis,
     };
     const patch: LogPatch = {};
     if (logTime(l.admittedAt) !== next.admittedAt) patch.admittedAt = next.admittedAt;
@@ -988,6 +1022,7 @@ export const editCase = (data: IcuData, out: LogEntry, next: CaseEdit): ActionRe
     if (upd.acuity !== l.acuity) patch.acuity = upd.acuity;
     if (upd.bedNumber !== l.bedNumber) patch.bedNumber = upd.bedNumber;
     if ((upd.devices ?? '') !== (l.devices ?? '')) patch.devices = upd.devices;
+    if ((upd.diagnosis ?? '') !== (l.diagnosis ?? '')) patch.diagnosis = upd.diagnosis;
     if (Object.keys(patch).length && l.row) ops.push({ type: 'updateLog', row: l.row, caseCode: l.caseCode, bedNumber: l.bedNumber, patch });
     return Object.keys(patch).length ? upd : l;
   });
@@ -1026,6 +1061,7 @@ export const movePatient = (data: IcuData, from: string, to: string, note: strin
     admittedAt: src.admittedAt,
     note: [`ย้ายจาก ${from} → ${to}`, note].filter(Boolean).join(' · '),
     devices: fmtDevices(usedSoFar(data, src)),
+    diagnosis: src.diagnosis,
   };
   // ส่งชื่อเหตุการณ์เป็นภาษาไทย ให้สคริปต์ทุกเวอร์ชันเขียนลงชีตได้ถูกต้อง
   const sheetEntry = { ...entry, event: EVENT_META.move.label } as unknown as LogEntry;

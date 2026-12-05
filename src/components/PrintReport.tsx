@@ -3,6 +3,7 @@ import { fmtDateLong, fmtDateShort, fmtDateTime, fmtDayMonth, fmtMonth, shiftDat
 import { countsFromBeds, emptyDaily, findDaily, monthlySummary } from '../lib/logic';
 import { computeStats, fmtStat, STAT_DEFS, statsFor, dischargeBreakdown } from '../lib/stats';
 import { useStore } from '../lib/store';
+import type { LogEntry } from '../types';
 import { daysInMonth, isWeekend, parseCode, realName, rosterFor, SHIFTS, weekdayShort } from '../lib/roster';
 import { CodeChip } from './RosterPage';
 import { admitAcuitySlices, bedAcuitySlices, bedStatusSlices, deviceCaseSlices, dischargeSlices, sumSlices } from '../lib/breakdowns';
@@ -355,6 +356,9 @@ export function PrintReport({ job, mode = 'print' }: { job: PrintJob; mode?: 'pr
    * 1) ภาพรวม: ยอดรับ-จำหน่าย · สถิติเตียง · สัดส่วน  2) ตัวชี้วัดรายวัน: กราฟ + ตาราง  3) ทะเบียนเข้า–ออก (ยาว → แบ่งหน้าพร้อมหัวตาราง)
    * แต่ละหน้า (data-pdf-page) ถูกย่อให้พอดีกระดาษ 1 แผ่นตอนบันทึก PDF
    */
+  /** หมายเหตุในทะเบียน PDF — มีการวินิจฉัย (เจ้าหน้าที่) นำหน้า */
+  const noteOf = (l: LogEntry) => [l.diagnosis ? `Dx: ${l.diagnosis}` : '', l.note].filter(Boolean).join(' · ');
+
   function MonthlyPages({ ym, landscape }: { ym: string; landscape: boolean }) {
     const s = monthlySummary(data, ym);
     const figs: [string, string][] = [
@@ -364,7 +368,7 @@ export function PrintReport({ job, mode = 'print' }: { job: PrintJob; mode?: 'pr
       ['Refer', `${s.refers} ราย`],
       ['เสียชีวิต', `${s.deaths} ราย`],
       ['ยกยอดเดือนถัดไป', `${s.carries} ราย`],
-      ['ผู้ป่วยใช้ Ventilator', `${s.devicePatients.count.onVentilator} ราย · ${s.ventilatorDays} วัน`],
+      ['ผู้ป่วยใช้ Ventilator', `${s.devicePatients.count.onVentilator} ราย`],
       ['Ventilator utilization', `${s.ventilatorRate}%`],
       ['ผู้ป่วยสูงสุดต่อวัน', `${s.peak?.totalInWard ?? 0} ราย`],
     ];
@@ -376,7 +380,7 @@ export function PrintReport({ job, mode = 'print' }: { job: PrintJob; mode?: 'pr
     let cur: typeof s.logs = [];
     let used = 0;
     s.logs.forEach((l) => {
-      const h = rowH(l.note);
+      const h = rowH(noteOf(l));
       if (cur.length && used + h > budget) {
         chunks.push(cur);
         cur = [];
@@ -435,7 +439,7 @@ export function PrintReport({ job, mode = 'print' }: { job: PrintJob; mode?: 'pr
             </>
           )}
         </Page>
-        <Page title={`${INDICATORS.length} ตัวชี้วัดรายวัน`} ym={ym}>
+        <Page title={`${INDICATORS.length} ตัวชี้วัดรายวัน · แถวรวมของอุปกรณ์ (*) นับเป็นราย`} ym={ym}>
           {s.days.length > 0 && (
             <section className={landscape ? 'mb-2' : 'mb-4'}>
               <h2 className="mb-1 text-[12px] font-semibold">รับเข้า–ออก และผู้ป่วยในวอร์ดรายวัน</h2>
@@ -482,11 +486,15 @@ export function PrintReport({ job, mode = 'print' }: { job: PrintJob; mode?: 'pr
                 ))}
                 <tr>
                   <td className={`${td} font-semibold`}>รวม</td>
-                  {INDICATORS.map((i) => (
-                    <td key={i.key} className={`${td} pr-1 text-right font-semibold`}>
-                      {s.days.reduce((a, d) => a + d[i.key], 0)}
-                    </td>
-                  ))}
+                  {INDICATORS.map((i) => {
+                    // อุปกรณ์ทางการแพทย์: นับเป็นราย (1 คน = 1 ราย) ไม่ใช่ผลรวมรายวัน
+                    const dev = i.group === 'device' ? DEVICES.find((d) => d.dailyKey === i.key) : undefined;
+                    return (
+                      <td key={i.key} className={`${td} pr-1 text-right font-semibold`}>
+                        {dev ? `${s.devicePatients.count[dev.key]}*` : s.days.reduce((a, d) => a + d[i.key], 0)}
+                      </td>
+                    );
+                  })}
                 </tr>
               </tbody>
             </table>
@@ -512,7 +520,7 @@ export function PrintReport({ job, mode = 'print' }: { job: PrintJob; mode?: 'pr
                     <td className={`${td} !py-[3px]`}>{l.bedNumber}</td>
                     <td className={`${td} !py-[3px] whitespace-nowrap`}>{l.caseCode || '—'}</td>
                     <td className={`${td} !py-[3px]`}>{l.acuity || '—'}</td>
-                    <td className={`${td} !py-[3px] leading-[14px]`}>{l.note || '—'}</td>
+                    <td className={`${td} !py-[3px] leading-[14px]`}>{noteOf(l) || '—'}</td>
                   </tr>
                 ))}
               </tbody>

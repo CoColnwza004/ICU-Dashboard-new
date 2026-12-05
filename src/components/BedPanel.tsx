@@ -14,6 +14,7 @@ import {
   emptyPatient,
   movePatient,
   pastDestinations,
+  pastDiagnoses,
   retimeAdmission,
   stayDays,
   updateBed,
@@ -44,10 +45,11 @@ const nextCaseCode = (beds: Bed[], bedNumber: string) => {
 const toForm = (bed: Bed | null): PatientInput => {
   const base = emptyPatient();
   if (!bed) return base;
-  const { caseCode, acuity, ageGroup, gender, clinicalGoals, admittedAt } = bed;
+  const { caseCode, acuity, ageGroup, gender, clinicalGoals, admittedAt, diagnosis } = bed;
   return {
     ...base,
     caseCode,
+    diagnosis,
     acuity,
     ageGroup,
     gender,
@@ -125,6 +127,7 @@ export function BedPanel({ bedNumber, onClose }: { bedNumber: string | null; onC
         ? `ต้องไม่ก่อนเวลารับเข้า (${fmtDateTime(admittedAt)})`
         : '';
   const hospitals = useMemo(() => pastDestinations(data.logs, 'hospital'), [data.logs]);
+  const diagnoses = useMemo(() => pastDiagnoses(data), [data]);
   const units = useMemo(() => pastDestinations(data.logs, 'unit'), [data.logs]);
   // ลบเคส (รับผิด/บันทึกผิด) ขณะผู้ป่วยยังอยู่ในเตียง
   const cancelAdmit = target ? admitLogFor(data, target) : undefined;
@@ -174,7 +177,7 @@ export function BedPanel({ bedNumber, onClose }: { bedNumber: string | null; onC
       subtitle={
         mode === 'admit'
           ? 'ข้อมูลแบบไม่ระบุตัวตน — ไม่ต้องกรอกชื่อหรือ HN'
-          : `รับเข้า ${fmtDateTime(bed?.admittedAt ?? '')} · ${bed?.caseCode || 'ไม่ระบุรหัสเคส'}`
+          : `รับเข้า ${fmtDateTime(bed?.admittedAt ?? '')} · ${bed?.caseCode || 'ไม่ระบุรหัสเคส'}${bed?.diagnosis ? ` · Dx: ${bed.diagnosis}` : ''}`
       }
       footer={
         pane !== 'form' ? null : (
@@ -444,6 +447,23 @@ export function BedPanel({ bedNumber, onClose }: { bedNumber: string | null; onC
                   <span className="mt-1.5 block text-[12px] text-ink-3">ลืมกดรับ? ใส่เวลาที่รับเข้าจริงย้อนหลังได้</span>
                 )}
               </Field>
+              <div className="sm:col-span-2">
+              <Field label="การวินิจฉัย (Diagnosis)">
+                <input
+                  className="field"
+                  list="dx-options"
+                  value={form.diagnosis ?? ''}
+                  onChange={(e) => set('diagnosis', e.target.value)}
+                  placeholder="เช่น Septic shock, Pneumonia with respiratory failure"
+                />
+                <datalist id="dx-options">
+                  {diagnoses.map((x) => (
+                    <option key={x} value={x} />
+                  ))}
+                </datalist>
+                <span className="mt-1.5 block text-[12px] text-ink-3">เห็นเฉพาะเจ้าหน้าที่ที่เข้าสู่ระบบ · ห้ามใส่ชื่อหรือ HN</span>
+              </Field>
+              </div>
               <Field label="ช่วงอายุ">
                 <select className="field" value={form.ageGroup} onChange={(e) => set('ageGroup', e.target.value)}>
                   <option value="">ไม่ระบุ</option>

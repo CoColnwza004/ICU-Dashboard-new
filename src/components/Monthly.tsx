@@ -1,4 +1,4 @@
-import { Activity, Download, Gauge, Printer, Ambulance, ArrowUpRight, BedDouble, CalendarDays, ChevronRight, ArrowRightLeft, Clock, Forward, HeartCrack, House, ListChecks, Pencil, Plus, Repeat, Trash2, Timer, UserPlus, Wind } from 'lucide-react';
+import { Activity, Download, Gauge, Printer, Ambulance, ArrowUpRight, BedDouble, ChevronRight, ArrowRightLeft, Clock, Forward, HeartCrack, House, ListChecks, Pencil, Plus, Repeat, Trash2, Timer, UserPlus } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { ACUITIES, DEVICES, EVENT_META, INDICATORS } from '../lib/constants';
 import { fmtDateLong, fmtDateShort, fmtDateTime, fmtDayMonth, fmtMonth, parseLocalDateTime, toLocalDateTime } from '../lib/date';
@@ -14,6 +14,7 @@ import {
   editCase,
   logTime,
   monthlySummary,
+  pastDiagnoses,
   setCaseDevices,
   splitOutNote,
   stayDays,
@@ -21,6 +22,7 @@ import {
   type OutDetail,
   type Stay,
 } from '../lib/logic';
+import { DEVICE_ICON } from '../lib/icons';
 import { sheetLink } from '../lib/sheetApi';
 import { fmtStat, STAT_DEFS, statsFor } from '../lib/stats';
 import { useStore } from '../lib/store';
@@ -42,9 +44,9 @@ export const downloadMonthCsv = (data: IcuData, ym: string) => {
     ['วันที่', ...INDICATORS.map((i) => i.label), 'หมายเหตุ'].join(','),
     ...s.days.map((d) => [d.date, ...INDICATORS.map((i) => d[i.key]), csvCell(d.notes)].join(',')),
     '',
-    ['เวลา', 'เหตุการณ์', 'เตียง', 'รหัสเคส', 'ระดับความรุนแรง', 'วันที่รับเข้า', 'หมายเหตุ'].join(','),
+    ['เวลา', 'เหตุการณ์', 'เตียง', 'รหัสเคส', 'ระดับความรุนแรง', 'วันที่รับเข้า', 'การวินิจฉัย', 'อุปกรณ์ที่ใช้', 'หมายเหตุ'].join(','),
     ...s.logs.map((l) =>
-      [l.timestamp, EVENT_META[l.event].label, l.bedNumber, l.caseCode, l.acuity, l.admittedAt, l.note].map(csvCell).join(','),
+      [l.timestamp, EVENT_META[l.event].label, l.bedNumber, l.caseCode, l.acuity, l.admittedAt, l.diagnosis ?? '', l.devices ?? '', l.note].map(csvCell).join(','),
     ),
   ];
   const st = statsFor(data, ym);
@@ -74,7 +76,6 @@ export function Monthly({
   const [editing, setEditing] = useState<LogEntry | null>(null);
   const [adding, setAdding] = useState(false);
   const [devicesOpen, setDevicesOpen] = useState(false);
-  const [deviceUnit, setDeviceUnit] = useState<'case' | 'day'>('case');
   // แนวกระดาษของรายงานประจำเดือน (จำไว้ในเครื่อง)
   const [paper, setPaper] = useState<'portrait' | 'landscape'>(() => {
     try {
@@ -98,6 +99,8 @@ export function Monthly({
   const s = useMemo(() => monthlySummary(data, ym), [data, ym]);
   const st = useMemo(() => statsFor(data, ym), [data, ym]);
 
+  // การวินิจฉัยส่งมาเฉพาะเมื่อเข้าสู่ระบบเจ้าหน้าที่
+  const showDx = isStaff;
   const logs = s.logs.filter((l) => filter === 'all' || (filter === 'in' ? l.event === 'admit' : EVENT_META[l.event].out));
   /** แตะแถวไหนของเคสก็ได้ → เปิดเคสนั้น (ใช้แถวจำหน่ายถ้ามี) */
   const openCase = (l: LogEntry) => {
@@ -114,8 +117,6 @@ export function Monthly({
     { label: 'Refer', value: s.refers, unit: 'ราย', Icon: Ambulance },
     { label: 'เสียชีวิต', value: s.deaths, unit: 'ราย', Icon: HeartCrack },
     { label: 'ยกยอดเดือนถัดไป', value: s.carries, unit: 'ราย', Icon: Forward },
-    { label: 'ผู้ป่วยใช้ Ventilator', value: vp.count.onVentilator, unit: 'ราย', Icon: Wind },
-    { label: 'Ventilator-days · วันใช้เครื่อง', value: s.ventilatorDays, unit: 'วัน', Icon: CalendarDays },
     { label: 'Ventilator utilization', value: s.ventilatorRate, unit: '%', Icon: Gauge },
     { label: 'ADC · ผู้ป่วยเฉลี่ยต่อวัน', value: fmtStat(st.values.adc), unit: 'ราย/วัน', Icon: Activity },
     { label: 'ALOS · วันนอนเฉลี่ย', value: fmtStat(st.values.alos), unit: 'วัน', Icon: Clock },
@@ -201,6 +202,45 @@ export function Monthly({
       </section>
 
       <section className="card p-6 sm:p-8">
+        <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <p className="eyebrow">นับเป็นราย · 1 คน = 1 ราย ไม่ว่าจะใช้กี่วัน</p>
+            <h3 className="display mt-1 text-[22px]">ผู้ป่วยใช้อุปกรณ์ทางการแพทย์</h3>
+          </div>
+          {isStaff && vp.total > 0 && (
+            <Button size="sm" variant="secondary" onClick={() => setDevicesOpen(true)}>
+              <ListChecks className="size-4" strokeWidth={1.8} />
+              ระบุอุปกรณ์รายเคส
+            </Button>
+          )}
+        </div>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+          {CASE_DEVICES.map((d) => {
+            const Icon = DEVICE_ICON[d.key];
+            const n = vp.count[d.key];
+            return (
+              <div key={d.key} className="well px-4 py-3.5">
+                <p className="flex items-center gap-1.5 text-[13px] font-medium text-ink-2">
+                  <Icon className="size-4" strokeWidth={1.7} />
+                  {d.label}
+                </p>
+                <p className="mt-2">
+                  <span className="num text-[30px] font-semibold">{n}</span>
+                  <span className="ml-1 text-[14px] text-ink-3">ราย</span>
+                </p>
+                <p className="text-[12px] text-ink-3">{vp.total ? Math.round((n / vp.total) * 100) : 0}% ของ {vp.total} เคส</p>
+              </div>
+            );
+          })}
+        </div>
+        {vp.unknown > 0 && (
+          <p className="mt-4 text-[13px] text-warn">
+            ยังไม่ได้ระบุอุปกรณ์ {vp.unknown} เคส (จำหน่ายก่อนเริ่มบันทึกรายคน) — ยังไม่ถูกนับ{isStaff ? ' · กด “ระบุอุปกรณ์รายเคส”' : ''}
+          </p>
+        )}
+      </section>
+
+      <section className="card p-6 sm:p-8">
         <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
           <div>
             <p className="eyebrow">รายวัน</p>
@@ -249,38 +289,8 @@ export function Monthly({
             <DonutChart size={170} centerLabel="รับเข้า" slices={admitAcuitySlices(s.logs)} />
           </div>
           <div className="card p-6">
-            <div className="mb-4 flex items-center justify-between gap-2">
-              <h3 className="text-[15px] font-semibold">อุปกรณ์</h3>
-              <Segmented<'case' | 'day'>
-                size="sm"
-                value={deviceUnit}
-                onChange={setDeviceUnit}
-                label="หน่วยของอุปกรณ์"
-                options={[
-                  { value: 'case', label: 'ราย' },
-                  { value: 'day', label: 'ผู้ป่วย-วัน' },
-                ]}
-              />
-            </div>
-            {deviceUnit === 'case' ? (
-              <DonutChart size={170} unit="ราย" centerLabel="เคสทั้งเดือน" base={vp.total} slices={deviceCaseSlices(vp.count, DEVICE_SERIES)} />
-            ) : (
-              <DonutChart size={170} unit="ผู้ป่วย-วัน" centerLabel="ผู้ป่วย-วัน" slices={sumSlices(s.days, DEVICE_SERIES)} />
-            )}
-            <p className="mt-4 text-[12px] leading-relaxed text-ink-3">
-              {deviceUnit === 'case'
-                ? 'นับ 1 รายต่อผู้ป่วย 1 คน (การนอน 1 ครั้ง) ไม่ว่าจะใช้กี่วัน · % เทียบกับเคสทั้งเดือน'
-                : 'รวมวันที่ผู้ป่วยใช้อุปกรณ์ เช่น 1 คนใช้ 5 วัน = 5'}
-            </p>
-            {deviceUnit === 'case' && vp.unknown > 0 && (
-              <p className="mt-2 text-[12px] text-warn">ยังไม่ได้ระบุอุปกรณ์ {vp.unknown} เคส (เคสที่จำหน่ายก่อนเริ่มบันทึกรายคน)</p>
-            )}
-            {isStaff && vp.total > 0 && (
-              <Button size="sm" variant="secondary" className="mt-3" onClick={() => setDevicesOpen(true)}>
-                <ListChecks className="size-4" strokeWidth={1.8} />
-                ระบุอุปกรณ์รายเคส
-              </Button>
-            )}
+            <h3 className="mb-4 text-[15px] font-semibold">ผู้ป่วยใช้อุปกรณ์ (ราย)</h3>
+            <DonutChart size={170} unit="ราย" centerLabel="เคสทั้งเดือน" base={vp.total} slices={deviceCaseSlices(vp.count, DEVICE_SERIES)} />
           </div>
         </div>
       </section>
@@ -320,7 +330,7 @@ export function Monthly({
           <Empty title="ไม่มีรายการในเดือนนี้">รายการจะถูกเพิ่มอัตโนมัติเมื่อรับหรือจำหน่ายผู้ป่วยจากหน้าผังเตียง</Empty>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[720px] text-[13px]">
+            <table className={cx('w-full text-[13px]', showDx ? 'min-w-[880px]' : 'min-w-[720px]')}>
               <thead>
                 <tr className="border-y border-line text-left text-[11px] text-ink-3">
                   <th className="py-2.5 pr-3 pl-6 font-medium sm:pl-8">เวลา</th>
@@ -328,6 +338,7 @@ export function Monthly({
                   <th className="px-3 py-2.5 font-medium">เตียง</th>
                   <th className="px-3 py-2.5 font-medium">รหัสเคส</th>
                   <th className="px-3 py-2.5 font-medium">ระดับ</th>
+                  {showDx && <th className="px-3 py-2.5 font-medium">การวินิจฉัย</th>}
                   <th className="px-3 py-2.5 text-right font-medium">นอน (วัน)</th>
                   <th className="py-2.5 pr-6 pl-3 font-medium sm:pr-8">หมายเหตุ</th>
                   {isStaff && (
@@ -355,9 +366,14 @@ export function Monthly({
                           {EVENT_META[l.event].label}
                         </span>
                       </td>
-                      <td className="num px-3 py-3">{l.bedNumber}</td>
-                      <td className="px-3 py-3">{l.caseCode || '—'}</td>
+                      <td className="num px-3 py-3 whitespace-nowrap">{l.bedNumber}</td>
+                      <td className="px-3 py-3 whitespace-nowrap">{l.caseCode || '—'}</td>
                       <td className="px-3 py-3 text-ink-2">{l.acuity || '—'}</td>
+                      {showDx && (
+                        <td className="max-w-[220px] min-w-[140px] px-3 py-3 leading-snug" title={l.diagnosis}>
+                          <span className="line-clamp-2">{l.diagnosis || '—'}</span>
+                        </td>
+                      )}
                       <td className="num px-3 py-3 text-right">{los === null ? '—' : los.toFixed(1)}</td>
                       <td className="max-w-[340px] min-w-[200px] py-3 pr-6 pl-3 text-[13px] leading-snug text-ink-2 sm:pr-8" title={l.note}>
                         <span className="line-clamp-3">{l.note || '—'}</span>
@@ -403,12 +419,14 @@ function EditCaseDialog({ entry, onClose }: { entry: LogEntry | null; onClose: (
   const [code, setCode] = useState('');
   const [acuity, setAcuity] = useState<Acuity | ''>('');
   const [bedNo, setBedNo] = useState('');
+  const [dx, setDx] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const setD = (k: keyof OutDetail, v: string) => setDetail((d) => ({ ...d, [k]: v }));
   const [reverseCensus, setReverseCensus] = useState(false);
   const related = useMemo(() => (entry ? caseLogs(data.logs, entry) : []), [data.logs, entry]);
   const info = useMemo(() => backfillInfo(related), [related]);
   const usedBefore = useMemo(() => stayDevices(related), [related]);
+  const dxOptions = useMemo(() => pastDiagnoses(data), [data]);
   const [devices, setDevices] = useState<Set<DeviceKey>>(new Set());
   const [devicesTouched, setDevicesTouched] = useState(false);
   useEffect(() => {
@@ -422,6 +440,7 @@ function EditCaseDialog({ entry, onClose }: { entry: LogEntry | null; onClose: (
     setCode(entry.caseCode);
     setAcuity((ACUITIES as string[]).includes(entry.acuity) ? (entry.acuity as Acuity) : '');
     setBedNo(entry.bedNumber);
+    setDx(entry.diagnosis ?? '');
     setConfirmDelete(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entry]);
@@ -475,6 +494,7 @@ function EditCaseDialog({ entry, onClose }: { entry: LogEntry | null; onClose: (
       code.trim() !== entry.caseCode ||
       acuity !== entry.acuity ||
       bedNo !== entry.bedNumber ||
+      dx.trim() !== (entry.diagnosis ?? '') ||
       (devicesTouched && !sameSet(devices, usedBefore)));
   const unsynced = !!entry && related.some((l) => l.row === undefined);
 
@@ -491,6 +511,7 @@ function EditCaseDialog({ entry, onClose }: { entry: LogEntry | null; onClose: (
           acuity,
           bedNumber: movedBeds ? undefined : bedNo,
           devices: devicesTouched ? [...devices] : undefined,
+          diagnosis: dx.trim() !== (entry.diagnosis ?? '') ? dx : undefined,
         }),
       `แก้ไขเคส ${code.trim() || entry.bedNumber} แล้ว`,
     );
@@ -617,6 +638,15 @@ function EditCaseDialog({ entry, onClose }: { entry: LogEntry | null; onClose: (
             </select>
           </label>
         </div>
+        <label className="block">
+          <span className="mb-1.5 block text-[12px] text-ink-2">การวินิจฉัย (Diagnosis)</span>
+          <input className="field" list="dx-options-edit" value={dx} onChange={(e) => setDx(e.target.value)} placeholder="ห้ามใส่ชื่อหรือ HN" />
+          <datalist id="dx-options-edit">
+            {dxOptions.map((x) => (
+              <option key={x} value={x} />
+            ))}
+          </datalist>
+        </label>
         <div>
           <span className="mb-1.5 block text-[12px] text-ink-2">ประเภทการจำหน่าย</span>
           <ChoicePills options={OUT_TYPES} value={event} onChange={setEvent} label="ประเภทการจำหน่าย" />
@@ -857,6 +887,8 @@ function AddPastCaseDialog({ open, onClose }: { open: boolean; onClose: () => vo
   const [note, setNote] = useState('');
   const [devices, setDevices] = useState<Partial<Record<DeviceKey, boolean>>>({});
   const [backfill, setBackfill] = useState(true);
+  const [dx, setDx] = useState('');
+  const dxOptions = useMemo(() => pastDiagnoses(data), [data]);
 
   useEffect(() => {
     if (!open) return;
@@ -870,6 +902,7 @@ function AddPastCaseDialog({ open, onClose }: { open: boolean; onClose: () => vo
     setNote('');
     setDevices({});
     setBackfill(true);
+    setDx('');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
@@ -896,7 +929,7 @@ function AddPastCaseDialog({ open, onClose }: { open: boolean; onClose: () => vo
   const save = () => {
     if (error || duplicate) return;
     void commit(
-      (d) => addPastCase(d, { bedNumber: bedNo, caseCode: code, acuity, admittedAt: inAt, outAt, event, note, devices, backfill }),
+      (d) => addPastCase(d, { bedNumber: bedNo, caseCode: code, acuity, admittedAt: inAt, outAt, event, note, devices, backfill, diagnosis: dx }),
       `เพิ่มเคส ${code.trim()} ย้อนหลังแล้ว`,
     );
     onClose();
@@ -961,6 +994,15 @@ function AddPastCaseDialog({ open, onClose }: { open: boolean; onClose: () => vo
             <input type="datetime-local" className="field" value={outAt} min={inAt || undefined} max={now} onChange={(e) => setOutAt(e.target.value)} />
           </label>
         </div>
+        <label className="block">
+          <span className="mb-1.5 block text-[12px] text-ink-2">การวินิจฉัย (Diagnosis)</span>
+          <input className="field" list="dx-options-add" value={dx} onChange={(e) => setDx(e.target.value)} placeholder="ห้ามใส่ชื่อหรือ HN" />
+          <datalist id="dx-options-add">
+            {dxOptions.map((x) => (
+              <option key={x} value={x} />
+            ))}
+          </datalist>
+        </label>
         <ChoicePills options={OUT_TYPES} value={event} onChange={setEvent} label="ประเภทการจำหน่าย" />
         <label className="block">
           <span className="mb-1.5 block text-[12px] text-ink-2">หมายเหตุ / ปลายทาง</span>
