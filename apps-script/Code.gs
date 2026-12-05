@@ -102,13 +102,17 @@ const AGE_GROUPS = [
   '< 1 ปี (ทารก)', '1–5 ปี', '6–12 ปี', '13–17 ปี', '18–39 ปี', '40–59 ปี', '60–69 ปี', '70–79 ปี', '≥ 80 ปี',
 ];
 
-const STAFF_COLS = ['id', 'name', 'nickname', 'position', 'group', 'reportsTo', 'photo', 'skills', 'order', 'active'];
+const STAFF_COLS = ['id', 'name', 'nickname', 'position', 'group', 'reportsTo', 'photo', 'skills', 'order', 'active', 'temp', 'from', 'until'];
 const STAFF_HEAD = [
   'รหัส', 'ชื่อ-สกุล', 'ชื่อเล่น', 'ตำแหน่ง', 'กลุ่มงาน', 'หัวหน้า (รหัส)', 'รูป (ลิงก์)', 'ความเชี่ยวชาญ', 'ลำดับ', 'สถานะ',
+  'ประเภท', 'เริ่ม (ชั่วคราว)', 'ถึง (ชั่วคราว)',
 ];
 const STAFF_GROUPS = ['แพทย์', 'พยาบาล', 'ผู้ช่วยพยาบาล', 'พนักงานช่วยเหลือคนไข้', 'อื่นๆ'];
 const STAFF_ACTIVE = 'ปฏิบัติงาน';
 const STAFF_INACTIVE = 'ไม่ใช้งาน';
+/** ประเภทบุคลากร (คอลัมน์ K) · ว่าง = ประจำ */
+const STAFF_PERM = 'ประจำ';
+const STAFF_TEMP = 'ชั่วคราว';
 
 const ROSTER_DAYS = 31;
 const ROSTER_HEAD = (function () {
@@ -181,7 +185,7 @@ const SHIFT_HEAD = ['รหัสเวร', 'วันที่', 'เวร', 
 const SHIFT_TH = { M: 'เวรเช้า', A: 'เวรบ่าย', N: 'เวรดึก' };
 
 /** ช่องที่เป็นวันที่อย่างเดียว (ไม่มีเวลา) */
-const DATE_ONLY = { date: true, effectiveDate: true, reviewDate: true };
+const DATE_ONLY = { date: true, effectiveDate: true, reviewDate: true, from: true, until: true };
 
 const STATUS_TH = { available: 'ว่าง', occupied: 'มีผู้ป่วย', cleaning: 'ทำความสะอาด' };
 const EVENT_TH = {
@@ -353,6 +357,14 @@ function addNewColumns_(ss) {
       if (log.getMaxRows() >= 2) log.getRange(2, from, log.getMaxRows() - 1, LOG_HEAD.length - from + 1).setNumberFormat('@');
     }
   }
+  const staff = ss.getSheetByName(TAB.staff);
+  if (staff) {
+    ensureColumns_(staff, STAFF_HEAD.length);
+    if (staff.getRange(1, STAFF_HEAD.length).getValue() === '') {
+      sheet_(TAB.staff, STAFF_HEAD);
+      staffTempFormat_(staff);
+    }
+  }
   const beds = ss.getSheetByName(TAB.beds);
   if (beds) ensureColumns_(beds, BED_HEAD.length);
   if (beds && beds.getRange(1, BED_HEAD.length).getValue() === '') {
@@ -504,6 +516,7 @@ function ensureSetup_(force) {
     SpreadsheetApp.newDataValidation().requireValueInList(STAFF_GROUPS, true).setAllowInvalid(true).build());
   staff.getRange('J2:J300').setDataValidation(
     SpreadsheetApp.newDataValidation().requireValueInList([STAFF_ACTIVE, STAFF_INACTIVE], true).setAllowInvalid(true).build());
+  staffTempFormat_(staff);
   staff.setColumnWidth(2, 200);
   staff.setColumnWidth(7, 240);
 
@@ -624,6 +637,7 @@ function snapshot_(parts, staff) {
   if (parts !== 'core') {
     out.staff = readRows_(staffSh, STAFF_COLS, tz).map(function (r) {
       r.active = String(r.active).trim() !== STAFF_INACTIVE;
+      r.temp = String(r.temp).trim() === STAFF_TEMP;
       return r;
     });
     out.roster = readRoster_(roster, tz);
@@ -776,12 +790,23 @@ function appendLog_(entry) {
   sh.appendRow(LOG_COLS.map(function (c) { return toCell_(c, o[c]); }));
 }
 
+/** คอลัมน์บุคลากรชั่วคราว: K = ประจำ/ชั่วคราว (ดรอปดาวน์) · L–M = วันที่ */
+function staffTempFormat_(sh) {
+  const k = STAFF_COLS.indexOf('temp') + 1;
+  const n = Math.min(299, sh.getMaxRows() - 1);
+  if (n < 1) return;
+  sh.getRange(2, k, n, 1).setDataValidation(
+    SpreadsheetApp.newDataValidation().requireValueInList([STAFF_PERM, STAFF_TEMP], true).setAllowInvalid(true).build());
+  sh.getRange(2, k + 1, n, 2).setNumberFormat('yyyy-mm-dd');
+}
+
 function toStaffRow_(st) {
   const o = {};
   Object.keys(st).forEach(function (k) {
     if (STAFF_COLS.indexOf(k) < 0) return;
     let v = st[k];
     if (k === 'active') v = v === false ? STAFF_INACTIVE : STAFF_ACTIVE;
+    if (k === 'temp') v = v === true ? STAFF_TEMP : STAFF_PERM;
     if (k === 'skills' && Array.isArray(v)) v = v.join(', ');
     o[k] = v;
   });

@@ -1,5 +1,5 @@
 import type { IcuData, RosterRow, Staff } from '../types';
-import { parseDateKey, todayKey } from './date';
+import { fmtDateShort, parseDateKey, todayKey } from './date';
 
 /** เวรมาตรฐาน 3 เวร (ตรงกับรหัสในแท็บ Roster) */
 export type ShiftKey = 'M' | 'A' | 'N';
@@ -79,14 +79,34 @@ export const shiftAt = (d = new Date()): ShiftKey => {
 
 export const SHIFT_BY_KEY = Object.fromEntries(SHIFTS.map((s) => [s.key, s])) as Record<ShiftKey, ShiftDef>;
 
-/** แถวตารางเวรของบุคลากรที่ยังปฏิบัติงานทุกคน (คนที่ยังไม่มีแถวในเดือนนั้นจะได้แถวว่าง) */
+/** บุคลากรชั่วคราว: ช่วงปฏิบัติงาน (from–until) คาบเกี่ยวกับเดือน ym หรือไม่ · ไม่กำหนดวัน = ทุกเดือน */
+export const tempInMonth = (s: Pick<Staff, 'from' | 'until'>, ym: string) =>
+  (!s.from || s.from.slice(0, 7) <= ym) && (!s.until || s.until.slice(0, 7) >= ym);
+
+/** บุคลากรชั่วคราวที่พ้นช่วงปฏิบัติงานแล้ว */
+export const tempEnded = (s: Pick<Staff, 'temp' | 'until'>, today = todayKey()) => !!s.temp && !!s.until && s.until < today;
+
+/** ข้อความช่วงปฏิบัติงานของบุคลากรชั่วคราว เช่น “3 ธ.ค. – 15 ธ.ค.” */
+export const tempPeriod = (s: Pick<Staff, 'from' | 'until'>) => {
+  const f = fmtDateShort;
+  if (s.from && s.until) return `${f(s.from)} – ${f(s.until)}`;
+  if (s.from) return `ตั้งแต่ ${f(s.from)}`;
+  if (s.until) return `ถึง ${f(s.until)}`;
+  return 'ไม่กำหนดวันสิ้นสุด';
+};
+
+/**
+ * แถวตารางเวรของบุคลากรที่ยังปฏิบัติงานทุกคน (คนที่ยังไม่มีแถวในเดือนนั้นจะได้แถวว่าง)
+ * บุคลากรชั่วคราวแสดงเฉพาะเดือนที่อยู่ในช่วงปฏิบัติงาน และต่อท้ายบุคลากรประจำ
+ */
 export const rosterFor = (data: IcuData, ym: string) => {
   const rows = data.roster.filter((r) => r.month === ym);
   const byId = new Map(rows.map((r) => [r.staffId, r]));
   const byName = new Map(rows.map((r) => [r.name, r]));
   const used = new Set<RosterRow>();
   const out = data.staff
-    .filter((s) => s.active)
+    .filter((s) => s.active && (!s.temp || tempInMonth(s, ym)))
+    .sort((a, b) => Number(!!a.temp) - Number(!!b.temp))
     .map((s) => {
       const row = byId.get(s.id) ?? byName.get(s.name);
       if (row) used.add(row);

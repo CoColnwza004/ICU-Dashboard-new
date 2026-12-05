@@ -1,4 +1,4 @@
-import { ArrowUpRight, ChevronLeft, ChevronRight, Download, Pencil, Printer, Star } from 'lucide-react';
+import { ArrowUpRight, ChevronLeft, ChevronRight, Clock3, Download, Pencil, Printer, Star } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { fmtDateLong, fmtMonth, todayKey } from '../lib/date';
@@ -21,7 +21,9 @@ import {
 } from '../lib/roster';
 import { sheetLink } from '../lib/sheetApi';
 import { useStore } from '../lib/store';
+import type { Staff } from '../types';
 import { Avatar } from './Avatar';
+import { DeleteStaff, StaffPanel, tempPreset } from './StaffPage';
 import { Button, cx, Empty, PageHero } from './ui';
 
 export const SHIFT_COLOR: Record<ShiftKey, string> = { M: '#2a78d6', A: '#eb6834', N: '#6250d6' };
@@ -77,6 +79,9 @@ export function RosterPage({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<Record<string, Record<number, string>>>({});
   const [picker, setPicker] = useState<{ key: string; day: number; x: number; y: number } | null>(null);
+  /** เพิ่ม / แก้บุคลากรชั่วคราวจากหน้าตารางเวร */
+  const [tempEdit, setTempEdit] = useState<Staff | 'new' | null>(null);
+  const [removing, setRemoving] = useState<Staff | null>(null);
 
   const n = daysInMonth(ym);
   const isThisMonth = ym === today.slice(0, 7);
@@ -155,6 +160,10 @@ export function RosterPage({
                 >
                   ยกเลิก
                 </Button>
+                <Button variant="secondary" onClick={() => setTempEdit('new')}>
+                  <Clock3 className="size-4" strokeWidth={1.8} />
+                  เพิ่มบุคลากรชั่วคราว
+                </Button>
                 <Button variant="primary" onClick={save} disabled={!changed}>
                   บันทึก{changed ? ` (${changed} ช่อง)` : ''}
                 </Button>
@@ -169,6 +178,12 @@ export function RosterPage({
                   <Download className="size-4" strokeWidth={1.8} />
                   {pdfBusy ? 'กำลังสร้าง PDF…' : 'บันทึก PDF'}
                 </Button>
+                {isStaff && (
+                  <Button variant="secondary" onClick={() => setTempEdit('new')}>
+                    <Clock3 className="size-4" strokeWidth={1.8} />
+                    เพิ่มชั่วคราว
+                  </Button>
+                )}
                 {isStaff && <Button variant="primary" onClick={() => setEditing(true)} disabled={lines.length === 0}>
                   <Pencil className="size-4" strokeWidth={1.8} />
                   จัดเวร
@@ -228,7 +243,7 @@ export function RosterPage({
                             {t.lead && <span className="ml-1.5 text-[11px] font-normal text-[#8a5c00]">★ หัวหน้าเวร</span>}
                           </p>
                           <p className="truncate text-[11px] text-ink-3">
-                            {[t.staff?.nickname && `(${t.staff.nickname})`, t.staff?.position || t.staff?.group].filter(Boolean).join(' · ')}
+                            {[t.staff?.nickname && `(${t.staff.nickname})`, t.staff?.temp && 'ชั่วคราว', t.staff?.position || t.staff?.group].filter(Boolean).join(' · ')}
                           </p>
                         </div>
                       </li>
@@ -259,7 +274,7 @@ export function RosterPage({
         </div>
 
         {lines.length === 0 ? (
-          <Empty title="ยังไม่มีรายชื่อบุคลากร">เพิ่มรายชื่อที่เมนู “บุคลากร” ก่อน แล้วกลับมาจัดเวร</Empty>
+          <Empty title="ยังไม่มีรายชื่อบุคลากร">เพิ่มรายชื่อที่เมนู “บุคลากร” ก่อน (หรือกด “เพิ่มชั่วคราว”) แล้วกลับมาจัดเวร</Empty>
         ) : (
           <div className="overflow-x-auto pb-2">
             <table className="w-max min-w-full border-separate border-spacing-0 text-[12px]">
@@ -312,10 +327,22 @@ export function RosterPage({
                         <span className="flex items-center gap-2">
                           <Avatar staff={l.staff} name={l.name} size={26} />
                           <span className="min-w-0">
-                            <span className="block max-w-[150px] truncate text-[12px] font-medium" title={l.staff?.name ?? l.name}>
-                              {realName(l.staff?.name ?? l.name)}
-                            </span>
+                            {isStaff && l.staff?.temp ? (
+                              <button
+                                type="button"
+                                onClick={() => setTempEdit(l.staff)}
+                                className="block max-w-[150px] truncate text-left text-[12px] font-medium hover:text-accent"
+                                title={`แก้ไข ${l.staff.name}`}
+                              >
+                                {realName(l.staff.name)}
+                              </button>
+                            ) : (
+                              <span className="block max-w-[150px] truncate text-[12px] font-medium" title={l.staff?.name ?? l.name}>
+                                {realName(l.staff?.name ?? l.name)}
+                              </span>
+                            )}
                             <span className="block max-w-[150px] truncate text-[10px] text-ink-3">
+                              {l.staff?.temp && <span className="mr-1 rounded bg-[#eb6834]/14 px-1 font-medium text-[#b8501f]">ชั่วคราว</span>}
                               {l.staff ? [l.staff.nickname && `(${l.staff.nickname})`, l.staff.group].filter(Boolean).join(' · ') : 'ไม่อยู่ในรายชื่อ'}
                             </span>
                           </span>
@@ -324,12 +351,16 @@ export function RosterPage({
                       {Array.from({ length: n }, (_, i) => i + 1).map((d) => {
                         const code = codeAt(l, d);
                         const dirty = draft[key]?.[d] !== undefined;
+                        const dk = `${ym}-${String(d).padStart(2, '0')}`;
+                        const outside = !!l.staff?.temp && ((!!l.staff.from && dk < l.staff.from) || (!!l.staff.until && dk > l.staff.until));
                         return (
                           <td
                             key={d}
+                            title={outside ? 'นอกช่วงปฏิบัติงาน (บุคลากรชั่วคราว)' : undefined}
                             className={cx(
                               'h-10 border-b border-line/70 px-0.5 text-center',
                               isWeekend(ym, d) && 'bg-fill-soft',
+                              outside && 'bg-[repeating-linear-gradient(135deg,transparent_0_4px,rgb(128_128_128/0.12)_4px_6px)]',
                               d === day && 'bg-accent/8',
                               editing && 'cursor-pointer hover:bg-accent/12',
                               dirty && 'outline-2 -outline-offset-2 outline-accent/50',
@@ -393,6 +424,8 @@ export function RosterPage({
           onClose={closePicker}
         />
       )}
+      <StaffPanel value={tempEdit} preset={tempPreset(ym)} onClose={() => setTempEdit(null)} onDelete={setRemoving} />
+      <DeleteStaff person={removing} onClose={() => setRemoving(null)} onDone={() => setTempEdit(null)} />
     </div>
   );
 }

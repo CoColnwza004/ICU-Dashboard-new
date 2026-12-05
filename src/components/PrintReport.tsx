@@ -320,6 +320,7 @@ export function PrintReport({ job, mode = 'print' }: { job: PrintJob; mode?: 'pr
                 <td className="truncate border border-black/15 px-1.5 py-1 text-[9px]">
                   {realName(l.staff?.name ?? l.name)}
                   {l.staff?.nickname ? ` (${l.staff.nickname})` : ''}
+                  {l.staff?.temp ? ' · ชั่วคราว' : ''}
                 </td>
                 {days.map((d) => (
                   <td key={d} className={`${cell} ${isWeekend(ym, d) ? 'bg-black/5' : ''}`}>

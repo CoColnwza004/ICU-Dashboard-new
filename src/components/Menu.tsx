@@ -74,7 +74,7 @@ export const MENU: Record<string, MenuItem> = {
     icon: Network,
     tone: '#6250d6',
     badge: (d) => {
-      const n = d.staff.filter((s) => s.active).length;
+      const n = d.staff.filter((s) => s.active && !s.temp).length;
       return n ? `${n} คน` : null;
     },
   },

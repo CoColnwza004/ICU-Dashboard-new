@@ -228,8 +228,16 @@ export const normalizeStaff = (r: Raw): Staff => {
       .filter(Boolean),
     order: Number(r.order) || 0,
     active: r.active !== false && str(r.active) !== 'ไม่ใช้งาน',
+    temp: r.temp === true || str(r.temp) === 'ชั่วคราว',
+    from: dateOrBlank(r.from),
+    until: dateOrBlank(r.until),
     row: typeof r.row === 'number' ? r.row : undefined,
   };
+};
+
+const dateOrBlank = (v: unknown) => {
+  const k = str(v) ? normalizeDateKey(str(v)) : '';
+  return /^\d{4}-\d{2}-\d{2}$/.test(k) ? k : '';
 };
 
 export const normalizeRoster = (r: Raw): RosterRow => {

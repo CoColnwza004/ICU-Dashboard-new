@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import type { Staff } from '../types';
 import { todayKey } from '../lib/date';
 import { activeBoss } from '../lib/logic';
-import { parseCode, rosterFor, SHIFT_BY_KEY } from '../lib/roster';
+import { parseCode, rosterFor, SHIFT_BY_KEY, tempEnded } from '../lib/roster';
 import { useStore } from '../lib/store';
 import { Avatar } from './Avatar';
 import { cx } from './ui';
@@ -38,13 +38,19 @@ export const useTodayDuty = () => {
   }, [data]);
 };
 
-/** บุคลากรที่ปฏิบัติงาน · หัวหน้าที่ปิด “ไม่ใช้งาน” → ขึ้นกับหัวหน้าคนถัดไปแทน */
+/** บุคลากรประจำที่ปฏิบัติงาน (ไม่รวมชั่วคราว) · หัวหน้าที่ปิด “ไม่ใช้งาน” → ขึ้นกับหัวหน้าคนถัดไปแทน */
 export const useActiveStaff = () => {
   const { data } = useStore();
   return useMemo(
-    () => data.staff.filter((s) => s.active).map((s) => ({ ...s, reportsTo: activeBoss(data.staff, s) })),
+    () => data.staff.filter((s) => s.active && !s.temp).map((s) => ({ ...s, reportsTo: activeBoss(data.staff, s) })),
     [data.staff],
   );
+};
+
+/** บุคลากรชั่วคราวที่ยังอยู่ในช่วงปฏิบัติงาน (หรือยังไม่ถึง) */
+export const useTempStaff = () => {
+  const { data } = useStore();
+  return useMemo(() => data.staff.filter((s) => s.active && s.temp && !tempEnded(s)), [data.staff]);
 };
 
 interface Node {

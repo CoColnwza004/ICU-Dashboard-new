@@ -1,12 +1,13 @@
-import { Camera, LayoutList, Network, Search, Trash2, UserPlus } from 'lucide-react';
+import { Camera, Clock3, LayoutList, Network, Search, Trash2, UserPlus } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Staff, StaffGroup } from '../types';
 import { deleteStaff, nextStaffId, saveStaff } from '../lib/logic';
-import { joinName, NAME_PREFIXES, realName, splitName, type NameParts } from '../lib/roster';
+import { fmtDateShort, todayKey } from '../lib/date';
+import { daysInMonth, joinName, NAME_PREFIXES, realName, splitName, tempEnded, tempPeriod, type NameParts } from '../lib/roster';
 import { sheetLink } from '../lib/sheetApi';
 import { useStore } from '../lib/store';
 import { Avatar } from './Avatar';
-import { OrgChart, useActiveStaff, useTodayDuty } from './OrgChart';
+import { OrgChart, useActiveStaff, useTempStaff, useTodayDuty } from './OrgChart';
 import { Button, cx, Empty, Modal, PageHero, Segmented, Switch, selectAll, toWhole } from './ui';
 
 export const STAFF_GROUPS: StaffGroup[] = ['แพทย์', 'พยาบาล', 'ผู้ช่วยพยาบาล', 'พนักงานช่วยเหลือคนไข้', 'อื่นๆ'];
@@ -20,17 +21,25 @@ export function StaffPage({ startNew, onStarted }: { startNew?: boolean; onStart
   const [group, setGroup] = useState<'all' | StaffGroup>('all');
   const [editing, setEditing] = useState<Staff | 'new' | null>(null);
   const [bossFor, setBossFor] = useState('');
+  const [preset, setPreset] = useState<Partial<Staff> | undefined>();
   const [removing, setRemoving] = useState<Staff | null>(null);
   const duty = useTodayDuty();
   const open = isStaff ? setEditing : undefined;
   const addUnder = isStaff
     ? (b: Staff) => {
         setBossFor(b.id);
+        setPreset(undefined);
         setEditing('new');
       }
     : undefined;
   const addNew = () => {
     setBossFor('');
+    setPreset(undefined);
+    setEditing('new');
+  };
+  const addTemp = () => {
+    setBossFor('');
+    setPreset(tempPreset(todayKey().slice(0, 7)));
     setEditing('new');
   };
 
@@ -47,7 +56,8 @@ export function StaffPage({ startNew, onStarted }: { startNew?: boolean; onStart
       (group === 'all' || s.group === group) &&
       (!q || `${s.name} ${s.nickname} ${s.position} ${s.skills.join(' ')}`.toLowerCase().includes(q.toLowerCase())),
   );
-  const inactive = isStaff ? data.staff.filter((s) => !s.active) : [];
+  const temps = useTempStaff();
+  const inactive = isStaff ? data.staff.filter((s) => !s.active || tempEnded(s)) : [];
 
   return (
     <div className="space-y-10 sm:space-y-12">
@@ -82,10 +92,16 @@ export function StaffPage({ startNew, onStarted }: { startNew?: boolean; onStart
               ]}
             />
             {isStaff && (
-              <Button variant="primary" onClick={addNew}>
-                <UserPlus className="size-4" strokeWidth={1.8} />
-                เพิ่มบุคลากร
-              </Button>
+              <>
+                <Button variant="secondary" onClick={addTemp}>
+                  <Clock3 className="size-4" strokeWidth={1.8} />
+                  เพิ่มบุคลากรชั่วคราว
+                </Button>
+                <Button variant="primary" onClick={addNew}>
+                  <UserPlus className="size-4" strokeWidth={1.8} />
+                  เพิ่มบุคลากร
+                </Button>
+              </>
             )}
           </>
         }
@@ -138,9 +154,21 @@ export function StaffPage({ startNew, onStarted }: { startNew?: boolean; onStart
         </section>
       )}
 
+      {temps.length > 0 && (
+        <section>
+          <p className="eyebrow mb-1">บุคลากรชั่วคราว ({temps.length})</p>
+          <p className="mb-4 text-[13px] text-ink-3">แสดงในตารางเวรเฉพาะช่วงที่ปฏิบัติงาน · ไม่อยู่ในผังองค์กร</p>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {temps.map((s) => (
+              <TempCard key={s.id} s={s} duty={duty.get(s.id)} onOpen={open && (() => open(s))} />
+            ))}
+          </div>
+        </section>
+      )}
+
       {inactive.length > 0 && (
         <section>
-          <p className="eyebrow mb-3">ไม่ใช้งาน ({inactive.length})</p>
+          <p className="eyebrow mb-3">ไม่ใช้งาน / หมดช่วงแล้ว ({inactive.length})</p>
           <div className="flex flex-wrap gap-2">
             {inactive.map((s) => (
               <button
@@ -151,15 +179,52 @@ export function StaffPage({ startNew, onStarted }: { startNew?: boolean; onStart
               >
                 <Avatar staff={s} size={26} />
                 {s.name}
+                {s.temp && s.active && s.until && <span className="text-[11px] text-ink-3">· ชั่วคราว ถึง {fmtDateShort(s.until)}</span>}
               </button>
             ))}
           </div>
         </section>
       )}
 
-      <StaffPanel value={editing} bossFor={bossFor} onClose={() => setEditing(null)} onDelete={(x) => setRemoving(x)} />
+      <StaffPanel value={editing} bossFor={bossFor} preset={preset} onClose={() => setEditing(null)} onDelete={(x) => setRemoving(x)} />
       <DeleteStaff person={removing} onClose={() => setRemoving(null)} onDone={() => setEditing(null)} />
     </div>
+  );
+}
+
+/** ค่าเริ่มต้นของบุคลากรชั่วคราวที่เพิ่มในเดือน ym: วันนี้ (หรือวันที่ 1) ถึงสิ้นเดือน */
+export const tempPreset = (ym: string): Partial<Staff> => {
+  const today = todayKey();
+  const from = today.slice(0, 7) === ym ? today : `${ym}-01`;
+  return { temp: true, from, until: `${ym}-${String(daysInMonth(ym)).padStart(2, '0')}`, position: '' };
+};
+
+/** การ์ดบุคลากรชั่วคราว (แนวนอน) */
+function TempCard({ s, duty, onOpen }: { s: Staff; duty?: string; onOpen?: () => void }) {
+  const Tag = onOpen ? 'button' : 'div';
+  return (
+    <Tag
+      {...(onOpen ? { type: 'button' as const, onClick: onOpen } : {})}
+      className={cx('card flex w-full items-center gap-3.5 p-4 text-left', onOpen && 'transition-transform duration-500 ease-[var(--ease-liquid)] hover:-translate-y-0.5')}
+    >
+      <Avatar staff={s} size={52} />
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-[15px] font-semibold">{s.name}</p>
+        <p className="truncate text-[13px] text-ink-2">
+          {s.nickname && <span>{s.nickname} · </span>}
+          {s.position || s.group}
+        </p>
+        <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-ink-3">
+          <span className="rounded-full bg-[#eb6834]/14 px-2 py-0.5 font-medium text-[#b8501f]">ชั่วคราว</span>
+          {tempPeriod(s)}
+          {duty && (
+            <span>
+              · วันนี้ <span className="font-medium text-ink-2">{duty}</span>
+            </span>
+          )}
+        </p>
+      </div>
+    </Tag>
   );
 }
 
@@ -249,14 +314,17 @@ const COMMON_POSITIONS = [
   'แพทย์',
 ];
 
-function StaffPanel({
+export function StaffPanel({
   value,
-  bossFor,
+  bossFor = '',
+  preset,
   onClose,
   onDelete,
 }: {
   value: Staff | 'new' | null;
-  bossFor: string;
+  bossFor?: string;
+  /** ค่าเริ่มต้นเมื่อเพิ่มใหม่ เช่น บุคลากรชั่วคราว */
+  preset?: Partial<Staff>;
   onClose: () => void;
   onDelete: (s: Staff) => void;
 }) {
@@ -272,7 +340,7 @@ function StaffPanel({
     if (!value) return;
     const s =
       value === 'new'
-        ? { ...blankStaff(nextStaffId(data.staff), Math.max(0, ...data.staff.map((x) => x.order)) + 1), reportsTo: bossFor }
+        ? { ...blankStaff(nextStaffId(data.staff), Math.max(0, ...data.staff.map((x) => x.order)) + 1), reportsTo: bossFor, ...preset }
         : value;
     setForm(s);
     setParts(splitName(s.name));
@@ -298,10 +366,12 @@ function StaffPanel({
     }
   };
 
+  const badRange = !!form.temp && !!form.from && !!form.until && form.until < form.from;
   const save = () => {
-    if (!parts.first.trim()) return;
+    if (!parts.first.trim() || badRange) return;
     const s: Staff = {
       ...form,
+      ...(form.temp ? { reportsTo: '' } : { from: '', until: '' }),
       name: joinName(parts),
       skills: skills
         .split(/[,،;]/)
@@ -312,7 +382,7 @@ function StaffPanel({
     onClose();
   };
 
-  const bosses = data.staff.filter((s) => s.active && s.id !== form.id);
+  const bosses = data.staff.filter((s) => s.active && !s.temp && s.id !== form.id);
   const positions = [...new Set([...data.staff.map((x) => x.position.trim()).filter(Boolean), ...COMMON_POSITIONS])];
   const boss = data.staff.find((b) => b.id === form.reportsTo);
   const preview: Staff = { ...form, photo: photo ?? form.photo };
@@ -321,13 +391,15 @@ function StaffPanel({
     <Modal
       open={!!value}
       onClose={onClose}
-      title={isNew ? 'เพิ่มบุคลากร' : realName(form.name) || 'บุคลากร'}
+      title={isNew ? (form.temp ? 'เพิ่มบุคลากรชั่วคราว' : 'เพิ่มบุคลากร') : realName(form.name) || 'บุคลากร'}
       subtitle={
         isNew
-          ? boss
-            ? `ลูกทีมของ ${boss.nickname || realName(boss.name)} · ชื่อและรูปจะแสดงในผังองค์กรและตารางเวร`
-            : 'ชื่อและรูปจะแสดงในผังองค์กรและตารางเวร'
-          : `รหัส ${form.id}`
+          ? form.temp
+            ? 'เช่น ยืมตัวจากหน่วยอื่น / อัตราจ้างชั่วคราว · แสดงในตารางเวรเฉพาะช่วงที่ปฏิบัติงาน ไม่อยู่ในผังองค์กร'
+            : boss
+              ? `ลูกทีมของ ${boss.nickname || realName(boss.name)} · ชื่อและรูปจะแสดงในผังองค์กรและตารางเวร`
+              : 'ชื่อและรูปจะแสดงในผังองค์กรและตารางเวร'
+          : `รหัส ${form.id}${form.temp ? ' · บุคลากรชั่วคราว' : ''}`
       }
       footer={
         <>
@@ -340,13 +412,47 @@ function StaffPanel({
           <Button variant="ghost" onClick={onClose}>
             ยกเลิก
           </Button>
-          <Button variant="primary" onClick={save} disabled={!parts.first.trim()}>
+          <Button variant="primary" onClick={save} disabled={!parts.first.trim() || badRange}>
             บันทึก
           </Button>
         </>
       }
     >
       <div className="space-y-6">
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="text-[13px] text-ink-2">ประเภท</span>
+          <Segmented<'perm' | 'temp'>
+            size="sm"
+            value={form.temp ? 'temp' : 'perm'}
+            onChange={(v) =>
+              setForm((f) =>
+                v === 'temp'
+                  ? { ...f, temp: true, ...(f.from || f.until ? {} : tempPreset(todayKey().slice(0, 7))), position: f.position }
+                  : { ...f, temp: false },
+              )
+            }
+            label="ประเภทบุคลากร"
+            options={[
+              { value: 'perm', label: 'ประจำ' },
+              { value: 'temp', label: 'ชั่วคราว' },
+            ]}
+          />
+        </div>
+        {form.temp && (
+          <div className="well space-y-2 p-4">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="เริ่มปฏิบัติงาน">
+                <input type="date" className="field" value={form.from ?? ''} onChange={(e) => set('from', e.target.value)} />
+              </Field>
+              <Field label="ถึงวันที่ (เว้นว่าง = ไม่กำหนด)">
+                <input type="date" className="field" value={form.until ?? ''} min={form.from || undefined} onChange={(e) => set('until', e.target.value)} />
+              </Field>
+            </div>
+            <p className={cx('text-[12px]', badRange ? 'text-critical' : 'text-ink-3')}>
+              {badRange ? 'วันสิ้นสุดต้องไม่ก่อนวันเริ่ม' : 'แสดงในตารางเวรเฉพาะเดือนในช่วงนี้ · พ้นช่วงแล้วจะย้ายไปอยู่ “หมดช่วงแล้ว” อัตโนมัติ'}
+            </p>
+          </div>
+        )}
         <div className="flex items-center gap-5">
           <Avatar staff={preview} size={96} />
           <div className="space-y-2">
@@ -414,17 +520,19 @@ function StaffPanel({
               ))}
             </select>
           </Field>
-          <Field label="หัวหน้า (ใช้สร้างผังองค์กร)">
-            <select className="field" value={form.reportsTo} onChange={(e) => set('reportsTo', e.target.value)}>
-              <option value="">— บนสุดของผัง —</option>
-              {bosses.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.nickname ? `${b.nickname} · ` : ''}
-                  {b.name}
-                </option>
-              ))}
-            </select>
-          </Field>
+          {!form.temp && (
+            <Field label="หัวหน้า (ใช้สร้างผังองค์กร)">
+              <select className="field" value={form.reportsTo} onChange={(e) => set('reportsTo', e.target.value)}>
+                <option value="">— บนสุดของผัง —</option>
+                {bosses.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.nickname ? `${b.nickname} · ` : ''}
+                    {b.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
           <Field label="ลำดับการแสดง">
             <input
               type="text"
@@ -443,7 +551,7 @@ function StaffPanel({
         <div className="well px-4">
           <Switch
             label="ปฏิบัติงานอยู่"
-            hint="ปิดเมื่อย้าย/ลาออก — จะซ่อนจากผังและตารางเวร แต่ข้อมูลเดิมยังอยู่"
+            hint={form.temp ? 'ปิดเมื่อจบงานก่อนกำหนด — จะซ่อนจากตารางเวร แต่ข้อมูลเดิมยังอยู่' : 'ปิดเมื่อย้าย/ลาออก — จะซ่อนจากผังและตารางเวร แต่ข้อมูลเดิมยังอยู่'}
             checked={form.active}
             onChange={(v) => set('active', v)}
           />
@@ -454,7 +562,7 @@ function StaffPanel({
 }
 
 /** ยืนยันลบบุคลากรถาวร */
-function DeleteStaff({ person, onClose, onDone }: { person: Staff | null; onClose: () => void; onDone: () => void }) {
+export function DeleteStaff({ person, onClose, onDone }: { person: Staff | null; onClose: () => void; onDone: () => void }) {
   const { data, commit } = useStore();
   const p = person;
   const team = p ? data.staff.filter((s) => s.reportsTo === p.id) : [];

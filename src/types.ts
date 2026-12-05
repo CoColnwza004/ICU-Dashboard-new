@@ -104,6 +104,11 @@ export interface Staff {
   skills: string[];
   order: number;
   active: boolean;
+  /** บุคลากรชั่วคราว (เช่น ยืมตัวจากหน่วยอื่น) — ไม่อยู่ในผังองค์กร แสดงในตารางเวรเฉพาะช่วง from–until */
+  temp?: boolean;
+  /** yyyy-MM-dd · ว่าง = ไม่กำหนด */
+  from?: string;
+  until?: string;
   row?: number;
 }
 
