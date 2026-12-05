@@ -1,6 +1,6 @@
-import type { Bed, DailyKey, DailyRecord, LogEntry } from '../types';
+import type { Bed, DailyKey, DailyRecord, DeviceKey, LogEntry } from '../types';
 import type { Slice } from '../components/charts';
-import { ACUITIES, ACUITY_COLOR, EVENT_META, INDICATOR_BY_KEY, STATUS_META } from './constants';
+import { ACUITIES, ACUITY_COLOR, DEVICES, EVENT_META, INDICATOR_BY_KEY, STATUS_META } from './constants';
 
 /** ข้อมูลสำหรับแผนภูมิวงกลม (สัดส่วน) */
 
@@ -45,3 +45,10 @@ export const bedAcuitySlices = (beds: Bed[]): Slice[] =>
     value: beds.filter((b) => b.status === 'occupied' && b.acuity === a).length,
     color: ACUITY_COLOR[a],
   }));
+
+/** ผู้ป่วยที่ใช้อุปกรณ์ (ราย) — ลำดับ/สีเดียวกับกราฟผู้ป่วย-วัน (อ้างด้วยช่องรายวันของอุปกรณ์) */
+export const deviceCaseSlices = (count: Record<DeviceKey, number>, keys: DailyKey[]): Slice[] =>
+  keys.map((k) => {
+    const d = DEVICES.find((x) => x.dailyKey === k)!;
+    return { key: k, label: d.label, value: count[d.key] ?? 0 };
+  });

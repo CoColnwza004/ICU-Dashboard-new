@@ -60,7 +60,7 @@ export type LogEvent = 'admit' | 'home' | 'ward' | 'refer' | 'expired' | 'carry'
 export type OutEvent = 'home' | 'ward' | 'refer' | 'expired' | 'carry';
 
 /** ช่องในทะเบียนที่แก้ย้อนหลังได้ */
-export type LogPatch = Partial<Pick<LogEntry, 'timestamp' | 'admittedAt' | 'note' | 'event' | 'bedNumber' | 'caseCode' | 'acuity'>>;
+export type LogPatch = Partial<Pick<LogEntry, 'timestamp' | 'admittedAt' | 'note' | 'event' | 'bedNumber' | 'caseCode' | 'acuity' | 'devices'>>;
 
 export interface LogEntry {
   timestamp: string;
@@ -70,6 +70,8 @@ export interface LogEntry {
   acuity: string;
   admittedAt: string;
   note: string;
+  /** อุปกรณ์ที่ผู้ป่วยรายนี้ใช้ระหว่างนอน (ชื่อคั่นด้วย , · "ไม่มี" = ไม่ได้ใช้ · ว่าง = ไม่ได้บันทึก) */
+  devices?: string;
   row?: number;
 }
 

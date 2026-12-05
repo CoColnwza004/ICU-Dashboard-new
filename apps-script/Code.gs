@@ -76,8 +76,9 @@ const DAILY_HEAD = [
   'ย้ายวอร์ด', 'กลับบ้าน', 'ยกยอดเดือนถัดไป',
 ];
 
-const LOG_COLS = ['timestamp', 'event', 'bedNumber', 'caseCode', 'acuity', 'admittedAt', 'note'];
-const LOG_HEAD = ['เวลา', 'เหตุการณ์', 'เตียง', 'รหัสเคส', 'ระดับความรุนแรง', 'วันที่รับเข้า', 'หมายเหตุ'];
+const LOG_COLS = ['timestamp', 'event', 'bedNumber', 'caseCode', 'acuity', 'admittedAt', 'note', 'devices'];
+// H = อุปกรณ์ที่ผู้ป่วยรายนี้ใช้ระหว่างนอน (เพิ่มภายหลัง) → ใช้นับยอดอุปกรณ์เป็นราย · "ไม่มี" = ไม่ได้ใช้ · ว่าง = ยังไม่ระบุ
+const LOG_HEAD = ['เวลา', 'เหตุการณ์', 'เตียง', 'รหัสเคส', 'ระดับความรุนแรง', 'วันที่รับเข้า', 'หมายเหตุ', 'อุปกรณ์ที่ใช้'];
 
 // Stats: A–E กรอก, F–J เป็นสูตร ARRAYFORMULA ในหัวตาราง (ห้ามเขียนทับ), K หมายเหตุ
 const STATS_COLS = ['month', 'beds', 'days', 'patientDays', 'discharges', 'adc', 'alos', 'bor', 'btr', 'toi', 'note'];
@@ -325,8 +326,22 @@ function authorize() {
   photoFolder_();
 }
 
-/** ชีตเดิมที่สร้างก่อนมีคอลัมน์ High flow / Cannula → เพิ่มหัวคอลัมน์ + ช่องติ๊กต่อท้ายให้อัตโนมัติ */
+/** แท็บมีคอลัมน์ไม่ถึง n → เพิ่มคอลัมน์ต่อท้าย (กันอ่าน/เขียนเกินขอบชีต) */
+function ensureColumns_(sh, n) {
+  const max = sh.getMaxColumns();
+  if (max < n) sh.insertColumnsAfter(max, n - max);
+}
+
+/** ชีตเดิมที่สร้างก่อนมีคอลัมน์ใหม่ → เพิ่มหัวคอลัมน์ (และช่องติ๊ก) ต่อท้ายให้อัตโนมัติ */
 function addNewColumns_(ss) {
+  const log = ss.getSheetByName(TAB.log);
+  if (log) {
+    ensureColumns_(log, LOG_HEAD.length);
+    if (log.getRange(1, LOG_HEAD.length).getValue() === '') {
+      sheet_(TAB.log, LOG_HEAD);
+      if (log.getMaxRows() >= 2) log.getRange(2, LOG_HEAD.length, log.getMaxRows() - 1, 1).setNumberFormat('@');
+    }
+  }
   const beds = ss.getSheetByName(TAB.beds);
   if (beds && beds.getRange(1, BED_HEAD.length).getValue() === '') {
     sheet_(TAB.beds, BED_HEAD);
@@ -693,7 +708,7 @@ function upsertDaily_(record) {
   if (last > 2) sh.getRange(2, 1, last - 1, DAILY_COLS.length).sort({ column: 1, ascending: true });
 }
 
-/** แก้รายการในทะเบียนย้อนหลัง (เวลา / หมายเหตุ / ประเภทจำหน่าย / เตียง / รหัสเคส / ระดับความรุนแรง) · ตรวจรหัสเคสและเตียงก่อน กันแก้ผิดแถว */
+/** แก้รายการในทะเบียนย้อนหลัง (เวลา / หมายเหตุ / ประเภทจำหน่าย / เตียง / รหัสเคส / ระดับความรุนแรง / อุปกรณ์ที่ใช้) · ตรวจรหัสเคสและเตียงก่อน กันแก้ผิดแถว */
 function updateLog_(row, caseCode, bedNumber, patch) {
   const sh = SpreadsheetApp.getActive().getSheetByName(TAB.log);
   const r = Number(row);
@@ -703,7 +718,7 @@ function updateLog_(row, caseCode, bedNumber, patch) {
   if (!same('caseCode', caseCode) || !same('bedNumber', bedNumber)) {
     throw new Error('รายการในทะเบียนถูกแก้ไขในชีต กรุณารีเฟรชแล้วลองใหม่');
   }
-  ['timestamp', 'admittedAt', 'note', 'event', 'bedNumber', 'caseCode', 'acuity'].forEach(function (c) {
+  ['timestamp', 'admittedAt', 'note', 'event', 'bedNumber', 'caseCode', 'acuity', 'devices'].forEach(function (c) {
     if (patch && Object.prototype.hasOwnProperty.call(patch, c)) {
       const v = c === 'event' ? (EVENT_TH[patch[c]] || patch[c]) : patch[c];
       sh.getRange(r, LOG_COLS.indexOf(c) + 1).setValue(toCell_(c, v));

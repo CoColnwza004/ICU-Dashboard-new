@@ -5,7 +5,7 @@ import { computeStats, fmtStat, STAT_DEFS, statsFor, dischargeBreakdown } from '
 import { useStore } from '../lib/store';
 import { daysInMonth, isWeekend, parseCode, realName, rosterFor, SHIFTS, weekdayShort } from '../lib/roster';
 import { CodeChip } from './RosterPage';
-import { admitAcuitySlices, bedAcuitySlices, bedStatusSlices, dischargeSlices, sumSlices } from '../lib/breakdowns';
+import { admitAcuitySlices, bedAcuitySlices, bedStatusSlices, deviceCaseSlices, dischargeSlices, sumSlices } from '../lib/breakdowns';
 import { DonutChart, SeriesChart, type Slice } from './charts';
 
 export type PrintJob =
@@ -42,14 +42,14 @@ const LIGHT_VARS = {
   background: '#fff',
 } as React.CSSProperties;
 
-function PieRow({ items }: { items: { title: string; slices: Slice[]; unit?: string; center: string }[] }) {
+function PieRow({ items }: { items: { title: string; slices: Slice[]; unit?: string; center: string; base?: number }[] }) {
   return (
     <section className="mb-6 break-inside-avoid">
       <div className="grid grid-cols-3 gap-4">
         {items.map((it) => (
           <div key={it.title} className="rounded-lg border border-black/15 p-3">
             <p className="mb-2 text-[11px] font-semibold">{it.title}</p>
-            <DonutChart printWidth={1} size={96} slices={it.slices} unit={it.unit} centerLabel={it.center} />
+            <DonutChart printWidth={1} size={96} slices={it.slices} unit={it.unit} centerLabel={it.center} base={it.base} />
           </div>
         ))}
       </div>
@@ -364,7 +364,7 @@ export function PrintReport({ job, mode = 'print' }: { job: PrintJob; mode?: 'pr
       ['Refer', `${s.refers} ราย`],
       ['เสียชีวิต', `${s.deaths} ราย`],
       ['ยกยอดเดือนถัดไป', `${s.carries} ราย`],
-      ['Ventilator-days', `${s.ventilatorDays} วัน`],
+      ['ผู้ป่วยใช้ Ventilator', `${s.devicePatients.count.onVentilator} ราย · ${s.ventilatorDays} วัน`],
       ['Ventilator utilization', `${s.ventilatorRate}%`],
       ['ผู้ป่วยสูงสุดต่อวัน', `${s.peak?.totalInWard ?? 0} ราย`],
     ];
@@ -402,10 +402,11 @@ export function PrintReport({ job, mode = 'print' }: { job: PrintJob; mode?: 'pr
           { title: 'ประเภทการจำหน่าย', slices: dischargeSlices(s.logs), center: 'จำหน่าย' },
           { title: 'ความรุนแรงเมื่อรับเข้า', slices: admitAcuitySlices(s.logs), center: 'รับเข้า' },
           {
-            title: 'อุปกรณ์ (ผู้ป่วย-วัน)',
-            slices: sumSlices(s.days, ['ventilatorCount', 'highFlowCount', 'cannulaCount', 'cLineCount', 'foleyCount', 'ivHlCount']),
-            unit: 'ผู้ป่วย-วัน',
-            center: 'ผู้ป่วย-วัน',
+            title: 'ผู้ป่วยใช้อุปกรณ์ (ราย)',
+            slices: deviceCaseSlices(s.devicePatients.count, ['ventilatorCount', 'highFlowCount', 'cannulaCount', 'cLineCount', 'foleyCount', 'ivHlCount']),
+            unit: 'ราย',
+            center: 'เคสทั้งเดือน',
+            base: s.devicePatients.total,
           },
         ]}
       />

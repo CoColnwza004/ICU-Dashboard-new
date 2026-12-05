@@ -266,6 +266,7 @@ export function DonutChart({
   centerLabel = 'รวม',
   printWidth,
   emptyText = 'ยังไม่มีข้อมูล',
+  base,
 }: {
   slices: Slice[];
   size?: number;
@@ -274,9 +275,12 @@ export function DonutChart({
   /** สำหรับหน้าพิมพ์ / PDF: ใช้สีโหมดสว่าง */
   printWidth?: number;
   emptyText?: string;
+  /** ตัวเลขกลางวง + ฐานของ % (เช่น จำนวนเคสทั้งหมด เมื่อ 1 คนนับได้หลายช่อง) · ไม่ระบุ = ผลรวมของทุกช่อง */
+  base?: number;
 }) {
   const theme = useChartTheme(!!printWidth);
-  const total = slices.reduce((s, x) => s + x.value, 0);
+  const sum = slices.reduce((s, x) => s + x.value, 0);
+  const total = base ?? sum;
   const colored = slices.map((x, i) => ({ ...x, color: x.color ?? theme.series[i % theme.series.length] }));
   const shown = colored.filter((x) => x.value > 0);
   const pct = (v: number) => (total ? Math.round((v / total) * 100) : 0);
@@ -285,7 +289,7 @@ export function DonutChart({
     <div className="flex flex-wrap items-center gap-x-6 gap-y-4">
       <div className="relative shrink-0" style={{ width: size, height: size }}>
         <PieChart width={size} height={size}>
-          {total === 0 ? (
+          {sum === 0 ? (
             <Pie data={[{ v: 1 }]} dataKey="v" innerRadius="64%" outerRadius="100%" fill={theme.grid} stroke="none" isAnimationActive={false} />
           ) : (
             <Pie
@@ -307,7 +311,7 @@ export function DonutChart({
               ))}
             </Pie>
           )}
-          {total > 0 && !printWidth && (
+          {sum > 0 && !printWidth && (
             <Tooltip
               content={({ active, payload }) => {
                 if (!active || !payload?.length) return null;

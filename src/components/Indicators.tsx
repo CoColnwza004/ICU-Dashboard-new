@@ -4,10 +4,10 @@ import type { DailyRecord } from '../types';
 import { INDICATORS, type IndicatorGroup } from '../lib/constants';
 import { fmtDateLong, fmtDateShort, fmtDayMonth, shiftDate, todayKey } from '../lib/date';
 import { INDICATOR_ICON } from '../lib/icons';
-import { countsFromBeds, emptyDaily, findDaily, FLOW_KEYS, registerMonths, saveDaily } from '../lib/logic';
+import { countsFromBeds, deviceCases, emptyDaily, findDaily, FLOW_KEYS, registerMonths, saveDaily } from '../lib/logic';
 import { sheetLink } from '../lib/sheetApi';
 import { useStore } from '../lib/store';
-import { sumSlices } from '../lib/breakdowns';
+import { deviceCaseSlices, sumSlices } from '../lib/breakdowns';
 import { CHART_TYPES, DonutChart, SeriesChart, type ChartType, type SeriesDef } from './charts';
 import { Button, cx, Empty, IconButton, PageHero, Segmented, Stepper } from './ui';
 
@@ -112,6 +112,12 @@ export function Indicators({
     }
     return out;
   }, [data.daily, range, today]);
+
+  // อุปกรณ์: นับผู้ป่วยเป็นราย (1 คน = 1 ราย ไม่ว่าจะใช้กี่วัน) ในช่วงที่เลือก
+  const devicePatients = useMemo(
+    () => (group === 'device' && chartType === 'pie' ? deviceCases(data, shiftDate(today, -Number(range) + 1), today) : null),
+    [data, group, chartType, range, today],
+  );
 
   const rows = useMemo(
     () => data.daily.filter((d) => d.date >= shiftDate(today, -Number(range) + 1)).slice().reverse(),
@@ -296,20 +302,32 @@ export function Indicators({
         </div>
         {chartType === 'pie' ? (
           <div className="py-2">
-            <DonutChart
-              size={240}
-              centerLabel={group === 'flow' ? 'เหตุการณ์' : 'ผู้ป่วย-วัน'}
-              unit={group === 'flow' ? 'ราย' : 'ผู้ป่วย-วัน'}
-              slices={sumSlices(
-                trend,
-                // ผู้ป่วยในวอร์ดเป็นยอดคงค้าง ไม่ใช่เหตุการณ์ จึงไม่นำมารวมในวงกลม
-                SERIES[group].map((x) => x.key as keyof DailyRecord).filter((k) => k !== 'totalInWard') as Parameters<typeof sumSlices>[1],
-              )}
-            />
+            {devicePatients ? (
+              <DonutChart
+                size={240}
+                centerLabel="เคสในช่วงนี้"
+                unit="ราย"
+                base={devicePatients.total}
+                slices={deviceCaseSlices(devicePatients.count, SERIES.device.map((x) => x.key) as Parameters<typeof deviceCaseSlices>[1])}
+              />
+            ) : (
+              <DonutChart
+                size={240}
+                centerLabel={group === 'flow' ? 'เหตุการณ์' : 'ผู้ป่วย-วัน'}
+                unit={group === 'flow' ? 'ราย' : 'ผู้ป่วย-วัน'}
+                slices={sumSlices(
+                  trend,
+                  // ผู้ป่วยในวอร์ดเป็นยอดคงค้าง ไม่ใช่เหตุการณ์ จึงไม่นำมารวมในวงกลม
+                  SERIES[group].map((x) => x.key as keyof DailyRecord).filter((k) => k !== 'totalInWard') as Parameters<typeof sumSlices>[1],
+                )}
+              />
+            )}
             <p className="mt-4 text-[12px] text-ink-3">
               {group === 'flow'
                 ? 'รวมจำนวนครั้งในช่วงที่เลือก (ไม่รวมยอดผู้ป่วยคงค้างในวอร์ด)'
-                : 'รวมผู้ป่วย-วันในช่วงที่เลือก เช่น Ventilator 10 = ผู้ป่วยใช้เครื่องรวม 10 วัน'}
+                : devicePatients
+                  ? `ผู้ป่วยที่ใช้อุปกรณ์ในช่วงที่เลือก นับ 1 รายต่อผู้ป่วย 1 คน ไม่ว่าจะใช้กี่วัน${devicePatients.unknown ? ` · ยังไม่ระบุอุปกรณ์ ${devicePatients.unknown} เคส (ระบุได้ที่หน้ารายเดือน)` : ''}`
+                  : 'รวมผู้ป่วย-วันในช่วงที่เลือก เช่น MDR 10 = ผู้ป่วยรวม 10 วัน'}
             </p>
           </div>
         ) : (

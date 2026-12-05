@@ -188,6 +188,7 @@ export const normalizeLog = (r: Raw): LogEntry => ({
   acuity: str(r.acuity),
   admittedAt: logStamp(r.admittedAt),
   note: str(r.note),
+  devices: str(r.devices),
   row: typeof r.row === 'number' ? r.row : undefined,
 });
 
@@ -500,6 +501,7 @@ export const admitPatient = (data: IcuData, bedNumber: string, p: PatientInput, 
     acuity: bed.acuity,
     admittedAt,
     note: [bed.clinicalGoals, mark].filter(Boolean).join(' · '),
+    devices: fmtDevices(bedDevices(bed)),
   };
   return {
     next: { ...data, beds, daily: past.daily, logs: [...data.logs, entry] },
@@ -543,6 +545,138 @@ export const backfillInfo = (logs: LogEntry[]) => {
   const m = admit.note.match(/\(อุปกรณ์: ([^)]*)\)/);
   const names = m ? m[1].split(',').map((x) => x.trim()) : [];
   return { counted: true, devices: Object.fromEntries(DEVICES.filter((d) => names.includes(d.label)).map((d) => [d.key, true])) as Partial<Record<DeviceKey, boolean>> };
+};
+
+/* ------------------------------------------------------------------ */
+/* อุปกรณ์รายเคส (นับผู้ป่วยเป็นราย ไม่ใช่ผู้ป่วย-วัน)                         */
+/* ------------------------------------------------------------------ */
+
+/** ค่าในช่อง "อุปกรณ์ที่ใช้" ของทะเบียน เมื่อบันทึกแล้วว่าไม่ได้ใช้อุปกรณ์ใด */
+export const NO_DEVICE = 'ไม่มี';
+export const fmtDevices = (keys: Iterable<DeviceKey>) => {
+  const set = new Set(keys);
+  const labels = DEVICES.filter((d) => set.has(d.key)).map((d) => d.label);
+  return labels.length ? labels.join(', ') : NO_DEVICE;
+};
+/** ข้อความในทะเบียน → ชุดอุปกรณ์ · null = ไม่ได้บันทึก */
+export const parseDevices = (v: string | undefined): Set<DeviceKey> | null => {
+  const t = (v ?? '').trim();
+  if (!t) return null;
+  const set = new Set<DeviceKey>();
+  t.split(/[,;\n]+/).forEach((part) => {
+    const x = part.trim().toLowerCase();
+    const d = DEVICES.find((dv) => dv.label.toLowerCase() === x || dv.th.toLowerCase() === x || dv.key.toLowerCase() === x);
+    if (d) set.add(d.key);
+  });
+  return set;
+};
+export const bedDevices = (b: Pick<Bed, DeviceKey>) => DEVICES.filter((d) => b[d.key]).map((d) => d.key);
+
+/** อุปกรณ์ทั้งหมดที่เคสนี้เคยใช้ (รวมทุกแถวในทะเบียน + เตียงปัจจุบัน) · null = ไม่มีข้อมูล */
+export const stayDevices = (logs: LogEntry[], bed?: Bed): Set<DeviceKey> | null => {
+  let known = false;
+  const set = new Set<DeviceKey>();
+  logs.forEach((l) => {
+    const p = parseDevices(l.devices);
+    if (!p) return;
+    known = true;
+    p.forEach((k) => set.add(k));
+  });
+  const bf = backfillInfo(logs);
+  if (bf.counted) {
+    known = true;
+    (Object.keys(bf.devices) as DeviceKey[]).forEach((k) => bf.devices[k] && set.add(k));
+  }
+  if (bed) {
+    known = true;
+    bedDevices(bed).forEach((k) => set.add(k));
+  }
+  return known ? set : null;
+};
+
+/** การนอน ICU 1 ครั้ง (1 เคส) */
+export interface Stay {
+  caseCode: string;
+  bedNumber: string;
+  acuity: string;
+  inAt: string;
+  /** null = ยังอยู่ในเตียง */
+  outAt: string | null;
+  event: LogEvent | null;
+  logs: LogEntry[];
+  bed?: Bed;
+  devices: Set<DeviceKey> | null;
+}
+
+/** ทุกเคสในทะเบียน: เคสที่จำหน่ายแล้ว + ผู้ป่วยที่ยังอยู่ในเตียง */
+export const allStays = (data: IcuData): Stay[] => {
+  const used = new Set<LogEntry>();
+  const list: Stay[] = [];
+  data.logs.forEach((o) => {
+    if (!EVENT_META[o.event]?.out || used.has(o)) return;
+    const logs = caseLogs(data.logs, o);
+    logs.forEach((l) => used.add(l));
+    list.push({
+      caseCode: o.caseCode,
+      bedNumber: o.bedNumber,
+      acuity: o.acuity,
+      inAt: logTime(o.admittedAt),
+      outAt: logTime(o.timestamp),
+      event: o.event,
+      logs,
+      devices: stayDevices(logs),
+    });
+  });
+  occupied(data.beds).forEach((b) => {
+    const admit = admitLogFor(data, b.bedNumber);
+    const logs = admit ? caseLogs(data.logs, admit) : [];
+    list.push({
+      caseCode: b.caseCode,
+      bedNumber: b.bedNumber,
+      acuity: b.acuity,
+      inAt: logTime(b.admittedAt),
+      outAt: null,
+      event: null,
+      logs,
+      bed: b,
+      devices: stayDevices(logs, b),
+    });
+  });
+  return list.sort((a, b) => a.inAt.localeCompare(b.inAt));
+};
+
+/**
+ * จำนวนผู้ป่วย (ราย) ที่ใช้อุปกรณ์แต่ละชนิดระหว่างวันที่ start ถึง end (yyyy-MM-dd ทั้งสองวัน)
+ * นับ 1 รายต่อการนอน 1 ครั้ง ไม่ว่าจะใช้กี่วัน · unknown = เคสที่ยังไม่ได้ระบุอุปกรณ์
+ */
+export const deviceCases = (data: IcuData, start: string, end: string, stays: Stay[] = allStays(data)) => {
+  const list = stays.filter((s) => s.inAt && s.inAt.slice(0, 10) <= end && (s.outAt === null || s.outAt.slice(0, 10) >= start));
+  const count = Object.fromEntries(DEVICES.map((d) => [d.key, list.filter((s) => s.devices?.has(d.key)).length])) as Record<DeviceKey, number>;
+  return { stays: list, count, unknown: list.filter((s) => !s.devices).length, total: list.length };
+};
+
+/** ระบุอุปกรณ์ที่เคสใช้ (แก้ย้อนหลัง) → เขียนช่อง "อุปกรณ์ที่ใช้" ทุกแถวของเคสในทะเบียน */
+export const setCaseDevices = (data: IcuData, stay: Pick<Stay, 'logs'>, keys: Iterable<DeviceKey>): ActionResult => {
+  const value = fmtDevices(keys);
+  const ops: SheetOp[] = [];
+  // จับคู่ด้วยเลขแถว + รหัสเคส + เวลา ด้วย (ข้อมูลอาจถูกดึงใหม่ระหว่างเปิดหน้าต่าง)
+  const id = (l: LogEntry) => `${l.row}|${l.caseCode}|${l.bedNumber}|${logTime(l.timestamp)}|${l.event}`;
+  const ids = new Set(stay.logs.filter((l) => l.row).map(id));
+  const logs = data.logs.map((l) => {
+    const mine = stay.logs.includes(l) || (!!l.row && ids.has(id(l)));
+    if (!mine || (l.devices ?? '') === value) return l;
+    if (l.row) ops.push({ type: 'updateLog', row: l.row, caseCode: l.caseCode, bedNumber: l.bedNumber, patch: { devices: value } });
+    return { ...l, devices: value };
+  });
+  return { next: { ...data, logs }, ops };
+};
+
+/** อุปกรณ์ของผู้ป่วยในเตียงนี้ตอนนี้ รวมกับที่เคยบันทึกไว้ในทะเบียน (ใช้ตอนย้ายเตียง / จำหน่าย) */
+const usedSoFar = (data: IcuData, bed: Bed) => {
+  const admit = admitLogFor(data, bed.bedNumber);
+  const set = (admit && stayDevices(caseLogs(data.logs, admit))) || new Set<DeviceKey>();
+  bedDevices(bed).forEach((k) => set.add(k));
+  return set;
 };
 
 /**
@@ -639,8 +773,9 @@ export const addPastCase = (data: IcuData, c: PastCase): ActionResult => {
   const base = { bedNumber: c.bedNumber, caseCode: c.caseCode.trim(), acuity: c.acuity, admittedAt };
   const used = DEVICES.filter((d) => c.devices[d.key]).map((d) => d.label);
   const admitNote = c.backfill ? `${BACKFILL_MARK}${used.length ? ` (อุปกรณ์: ${used.join(', ')})` : ''}` : 'บันทึกย้อนหลัง';
-  const admit: LogEntry = { ...base, timestamp: admittedAt, event: 'admit', note: admitNote };
-  const out: LogEntry = { ...base, timestamp: outAt, event: c.event, note: c.note };
+  const devices = fmtDevices(DEVICES.filter((d) => c.devices[d.key]).map((d) => d.key));
+  const admit: LogEntry = { ...base, timestamp: admittedAt, event: 'admit', note: admitNote, devices };
+  const out: LogEntry = { ...base, timestamp: outAt, event: c.event, note: c.note, devices };
   const delta: DailyDelta = new Map();
   addDelta(delta, admittedAt.slice(0, 10), 'admittedNew', 1);
   const outKey = OUT_COUNT[c.event];
@@ -660,7 +795,21 @@ export const updateBed = (data: IcuData, bedNumber: string, patch: Partial<Bed>)
   const touchesCensus = prev.status === 'occupied' || bed.status === 'occupied';
   if (!touchesCensus) return { next: { ...data, beds }, ops: [bedOp(bed)] };
   const today = touchToday(data.daily, beds);
-  return { next: { ...data, beds, daily: today.daily }, ops: [bedOp(bed), today.op] };
+  const ops: SheetOp[] = [bedOp(bed), today.op];
+  let logs = data.logs;
+  // เปิดใช้อุปกรณ์ระหว่างนอน → จำไว้ในแถวรับเข้าของเคส (นับผู้ป่วยรายเคสได้แม้ถอดอุปกรณ์ก่อนจำหน่าย)
+  const sameCase = prev.status === 'occupied' && bed.status === 'occupied' && prev.caseCode === bed.caseCode && logTime(prev.admittedAt) === logTime(bed.admittedAt);
+  const admit = sameCase ? admitLogFor(data, bedNumber) : undefined;
+  if (admit) {
+    const had = stayDevices(caseLogs(data.logs, admit)) ?? new Set<DeviceKey>(bedDevices(prev));
+    const all = new Set([...had, ...bedDevices(bed)]);
+    const value = fmtDevices(all);
+    if (all.size > had.size || !parseDevices(admit.devices)) {
+      logs = data.logs.map((l) => (l === admit ? { ...l, devices: value } : l));
+      if (admit.row) ops.push({ type: 'updateLog', row: admit.row, caseCode: admit.caseCode, bedNumber: admit.bedNumber, patch: { devices: value } });
+    }
+  }
+  return { next: { ...data, beds, logs, daily: today.daily }, ops };
 };
 
 /** รายละเอียดการจำหน่าย: ปลายทาง (Refer / ย้ายวอร์ด) + หมายเหตุ — รวมเป็นข้อความเดียวในช่อง note ของทะเบียน */
@@ -740,6 +889,7 @@ export const dischargePatient = (
     acuity: prev.acuity,
     admittedAt: prev.admittedAt,
     note,
+    devices: prev.status === 'occupied' ? fmtDevices(usedSoFar(data, prev)) : '',
   };
   return {
     next: { ...data, beds, daily, logs: [...data.logs, entry] },
@@ -800,6 +950,8 @@ export interface CaseEdit {
   acuity?: Acuity | '';
   /** เปลี่ยนเตียงได้เฉพาะเคสที่ไม่ได้ย้ายเตียงระหว่างนอน */
   bedNumber?: string;
+  /** อุปกรณ์ที่ใช้ระหว่างนอน (เขียนทุกแถวของเคส) */
+  devices?: DeviceKey[];
 }
 
 /**
@@ -825,6 +977,7 @@ export const editCase = (data: IcuData, out: LogEntry, next: CaseEdit): ActionRe
       caseCode: next.caseCode !== undefined ? next.caseCode.trim() : l.caseCode,
       acuity: next.acuity !== undefined ? next.acuity : l.acuity,
       bedNumber: next.bedNumber && canMoveBed ? next.bedNumber : l.bedNumber,
+      devices: next.devices ? fmtDevices(next.devices) : l.devices,
     };
     const patch: LogPatch = {};
     if (logTime(l.admittedAt) !== next.admittedAt) patch.admittedAt = next.admittedAt;
@@ -834,6 +987,7 @@ export const editCase = (data: IcuData, out: LogEntry, next: CaseEdit): ActionRe
     if (upd.caseCode !== l.caseCode) patch.caseCode = upd.caseCode;
     if (upd.acuity !== l.acuity) patch.acuity = upd.acuity;
     if (upd.bedNumber !== l.bedNumber) patch.bedNumber = upd.bedNumber;
+    if ((upd.devices ?? '') !== (l.devices ?? '')) patch.devices = upd.devices;
     if (Object.keys(patch).length && l.row) ops.push({ type: 'updateLog', row: l.row, caseCode: l.caseCode, bedNumber: l.bedNumber, patch });
     return Object.keys(patch).length ? upd : l;
   });
@@ -871,6 +1025,7 @@ export const movePatient = (data: IcuData, from: string, to: string, note: strin
     acuity: src.acuity,
     admittedAt: src.admittedAt,
     note: [`ย้ายจาก ${from} → ${to}`, note].filter(Boolean).join(' · '),
+    devices: fmtDevices(usedSoFar(data, src)),
   };
   // ส่งชื่อเหตุการณ์เป็นภาษาไทย ให้สคริปต์ทุกเวอร์ชันเขียนลงชีตได้ถูกต้อง
   const sheetEntry = { ...entry, event: EVENT_META.move.label } as unknown as LogEntry;
@@ -1066,6 +1221,8 @@ export const monthlySummary = (data: IcuData, ym: string) => {
     discharges: outs.filter((l) => l.event === 'home').length,
     patientDays,
     ventilatorDays: sum('ventilatorCount'),
+    /** ผู้ป่วยที่ใช้อุปกรณ์ (ราย · นับ 1 ครั้งต่อการนอน 1 ครั้ง) */
+    devicePatients: deviceCases(data, `${ym}-01`, `${ym}-31`),
     ventilatorRate: patientDays ? Math.round((sum('ventilatorCount') / patientDays) * 100) : 0,
     occupancy,
     alos: Math.round(alos * 10) / 10,
