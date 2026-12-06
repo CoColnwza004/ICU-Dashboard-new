@@ -53,7 +53,7 @@ const BED_COLS = [
   'patientName', // U: ชื่อ-นามสกุลผู้ป่วย — ส่งให้เฉพาะเจ้าหน้าที่ที่ใส่รหัส
 ];
 const BED_HEAD = [
-  'เตียง', 'สถานะ', 'รหัสเคส', 'ระดับความรุนแรง', 'ช่วงอายุ', 'เพศ',
+  'เตียง', 'สถานะ', 'รหัสเคส', 'ระดับความรุนแรง', 'อายุ', 'เพศ',
   'Ventilator', 'C-Line', 'Foley', 'MDR', 'IV/HL', 'PI_Home', 'HAP_Bundle', 'Braden < 12',
   'วันที่รับเข้า', 'เป้าหมาย / หมายเหตุ', 'อัปเดตล่าสุด',
   'High flow', 'Cannula',
@@ -98,10 +98,6 @@ const STATS_HEAD = [
   '={"BTR (ครั้ง/เตียง)";ARRAYFORMULA(IF(A2:A="",,IF(B2:B=0,0,E2:E/B2:B)))}',
   '={"TOI (วัน)";ARRAYFORMULA(IF(A2:A="",,IF(E2:E=0,0,(B2:B*C2:C-D2:D)/E2:E)))}',
   'หมายเหตุ',
-];
-
-const AGE_GROUPS = [
-  '< 1 ปี (ทารก)', '1–5 ปี', '6–12 ปี', '13–17 ปี', '18–39 ปี', '40–59 ปี', '60–69 ปี', '70–79 ปี', '≥ 80 ปี',
 ];
 
 const STAFF_COLS = ['id', 'name', 'nickname', 'position', 'group', 'reportsTo', 'photo', 'skills', 'order', 'active', 'temp', 'from', 'until'];
@@ -372,6 +368,8 @@ function addNewColumns_(ss) {
   if (beds && beds.getRange(1, BED_HEAD.length).getValue() === '') {
     sheet_(TAB.beds, BED_HEAD);
     beds.getRange(2, BED_COLS.indexOf('diagnosis') + 1, Math.max(beds.getMaxRows() - 1, 1), 2).setNumberFormat('@');
+    // อายุเปลี่ยนจากดรอปดาวน์ช่วงอายุเป็นพิมพ์เอง (45 ปี · 3 เดือน · 12 วัน)
+    beds.getRange(2, BED_COLS.indexOf('ageGroup') + 1, Math.max(beds.getMaxRows() - 1, 1), 1).clearDataValidations().setNumberFormat('@');
     const n = Math.max(beds.getLastRow() - 1, 0);
     if (n) {
       const range = beds.getRange(2, BED_EXTRA_BOOL_FROM, n, BED_EXTRA_BOOL_COUNT);
@@ -489,8 +487,8 @@ function ensureSetup_(force) {
   beds.getRange(2, 4, maxRows, 1).setDataValidation(
     SpreadsheetApp.newDataValidation().requireValueInList(
       ['Critical', 'High', 'Moderate', 'Stable'], true).setAllowInvalid(true).build());
-  beds.getRange(2, 5, maxRows, 1).setDataValidation(
-    SpreadsheetApp.newDataValidation().requireValueInList(AGE_GROUPS, true).setAllowInvalid(true).build());
+  // อายุพิมพ์เองพร้อมหน่วย (เช่น 45 ปี · 3 เดือน · 12 วัน) → ไม่ใช้ดรอปดาวน์ช่วงอายุ
+  beds.getRange(2, 5, maxRows, 1).clearDataValidations().setNumberFormat('@');
   beds.getRange(2, 6, maxRows, 1).setDataValidation(
     SpreadsheetApp.newDataValidation().requireValueInList(['ชาย', 'หญิง', 'อื่นๆ'], true).setAllowInvalid(true).build());
   beds.getRange(2, 15, maxRows, 1).setNumberFormat('yyyy-mm-dd hh:mm');

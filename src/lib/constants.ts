@@ -78,19 +78,6 @@ export const ACUITY_META: Record<Acuity, { th: string; dot: string }> = {
   Stable: { th: 'คงที่', dot: 'bg-good' },
 };
 
-/** ช่วงอายุ (ตรงกับ dropdown ในแท็บ Beds) — ครอบคลุมตั้งแต่ทารกถึงผู้สูงอายุ */
-export const AGE_GROUPS = [
-  '< 1 ปี (ทารก)',
-  '1–5 ปี',
-  '6–12 ปี',
-  '13–17 ปี',
-  '18–39 ปี',
-  '40–59 ปี',
-  '60–69 ปี',
-  '70–79 ปี',
-  '≥ 80 ปี',
-];
-
 export const EVENT_META: Record<LogEvent, { label: string; out: boolean }> = {
   admit: { label: 'รับเข้า', out: false },
   home: { label: 'จำหน่ายกลับบ้าน', out: true },

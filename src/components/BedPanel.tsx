@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeftRight, Check, Trash2 } from 'lucide-react';
 import type { Acuity, Bed, Gender, OutEvent } from '../types';
-import { ACUITIES, ACUITY_META, AGE_GROUPS, DEVICES } from '../lib/constants';
+import { ACUITIES, ACUITY_META, DEVICES } from '../lib/constants';
 import { fmtDateTime, parseLocalDateTime, toLocalDateTime } from '../lib/date';
 import {
   admitLogFor,
@@ -479,14 +479,8 @@ export function BedPanel({ bedNumber, onClose }: { bedNumber: string | null; onC
                 <span className="mt-1.5 block text-[12px] text-ink-3">🔒 เห็นเฉพาะเจ้าหน้าที่ที่เข้าสู่ระบบ</span>
               </Field>
               </div>
-              <Field label="ช่วงอายุ">
-                <select className="field" value={form.ageGroup} onChange={(e) => set('ageGroup', e.target.value)}>
-                  <option value="">ไม่ระบุ</option>
-                  {AGE_GROUPS.map((a) => (
-                    <option key={a}>{a}</option>
-                  ))}
-                  {form.ageGroup && !AGE_GROUPS.includes(form.ageGroup) && <option>{form.ageGroup}</option>}
-                </select>
+              <Field label="อายุ" plain>
+                <AgeField value={form.ageGroup} onChange={(v) => set('ageGroup', v)} />
               </Field>
               <Field label="เพศ" plain>
                 <Segmented<Exclude<Gender, ''> | 'none'>
@@ -569,6 +563,64 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
       <h3 className="eyebrow mb-2.5">{title}</h3>
       {children}
     </section>
+  );
+}
+
+const AGE_UNITS = ['ปี', 'เดือน', 'วัน'] as const;
+type AgeUnit = (typeof AGE_UNITS)[number];
+const AGE_RE = /^\s*(\d{1,3})\s*(ปี|เดือน|วัน)\s*$/;
+
+/** อายุ: พิมพ์ตัวเลข + เลือกหน่วย (ปี / เดือน / วัน) → เก็บเป็นข้อความ เช่น “45 ปี” · ค่าเดิมแบบช่วงอายุยังแสดงไว้จนกว่าจะพิมพ์ใหม่ */
+function AgeField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const m = value.match(AGE_RE);
+  const legacy = value.trim() && !m ? value.trim() : '';
+  const [unit, setUnit] = useState<AgeUnit>((m?.[2] as AgeUnit) ?? 'ปี');
+  /** ค่าที่ช่องนี้ส่งออกไปล่าสุด — ค่าอื่นที่เข้ามา = เปิดเตียงใหม่ / โหลดข้อมูลใหม่ */
+  const sent = useRef<string | null>(null);
+  useEffect(() => {
+    if (m) setUnit(m[2] as AgeUnit);
+    else if (value !== sent.current) setUnit('ปี');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value]);
+  const num = m ? m[1] : '';
+  const emit = (n: string, u: AgeUnit) => {
+    const v = n ? `${Number(n)} ${u}` : legacy && n === num ? legacy : '';
+    sent.current = v;
+    onChange(v);
+  };
+  const n = Number(num);
+  const odd = !!num && ((unit === 'ปี' && n > 120) || (unit === 'เดือน' && n > 24) || (unit === 'วัน' && n > 60));
+  return (
+    <div>
+      <div className="flex items-center gap-2">
+        <input
+          type="text"
+          inputMode="numeric"
+          className="field w-24 shrink-0 text-center"
+          aria-label="อายุ (ตัวเลข)"
+          placeholder="เช่น 45"
+          value={num}
+          onChange={(e) => emit(e.target.value.replace(/\D/g, '').slice(0, 3), unit)}
+        />
+        <Segmented<AgeUnit>
+          size="sm"
+          label="หน่วยอายุ"
+          value={unit}
+          onChange={(u) => {
+            setUnit(u);
+            if (num) emit(num, u);
+          }}
+          options={AGE_UNITS.map((u) => ({ value: u, label: u }))}
+        />
+      </div>
+      {legacy ? (
+        <span className="mt-1.5 block text-[12px] text-ink-3">ค่าเดิม: {legacy} · พิมพ์อายุเพื่อแทนที่</span>
+      ) : odd ? (
+        <span className="mt-1.5 block text-[12px] text-warn">ตรวจสอบอีกครั้ง — {num} {unit}{unit === 'วัน' ? ' (มากกว่า 2 เดือนใช้หน่วย “เดือน”)' : unit === 'เดือน' ? ' (มากกว่า 2 ปีใช้หน่วย “ปี”)' : ''}</span>
+      ) : (
+        <span className="mt-1.5 block text-[12px] text-ink-3">ทารกใช้ “วัน” หรือ “เดือน” · เว้นว่าง = ไม่ระบุ</span>
+      )}
+    </div>
   );
 }
 
