@@ -4,6 +4,7 @@ import { HomePage } from './components/HomePage';
 import { MenuSheet } from './components/Menu';
 import type { PrintJob } from './components/PrintReport';
 import { SiteFooter } from './components/SiteFooter';
+import { SiteUpdateNotice } from './components/SiteUpdates';
 import { DashboardNav, TopBar } from './components/TopBar';
 import { Popup } from './components/ui';
 import { enterFullscreen } from './lib/fullscreen';
@@ -239,6 +240,7 @@ export default function App() {
         )}
         <SiteFooter onGo={(v) => navigate(v)} />
         <MenuSheet open={menu} onClose={() => setMenu(false)} onGo={(v) => navigate(v)} />
+        <SiteUpdateNotice />
         <Suspense fallback={null}>
           {isStaff && <BedPanel bedNumber={bed} onClose={closeBed} />}
           {isStaff && settings && <SettingsPanel open={settings} onClose={closeSettings} />}

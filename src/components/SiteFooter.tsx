@@ -2,6 +2,7 @@ import { HOSPITAL } from '../lib/constants';
 import type { View } from '../lib/hooks';
 import { useStore } from '../lib/store';
 import { MENU_GROUPS } from './Menu';
+import { UpdatesLink } from './SiteUpdates';
 
 /** ท้ายหน้าแบบเว็บไซต์ Apple: สารบัญลิงก์ทุกหน้า (ใช้ทุกหน้า ตามโหมดสว่าง/มืด) */
 export function SiteFooter({ onGo }: { onGo: (v: View) => void }) {
@@ -28,7 +29,10 @@ export function SiteFooter({ onGo }: { onGo: (v: View) => void }) {
             </div>
           ))}
         </nav>
-        <p className="border-t border-line pt-4">ICU Smart Center · หอผู้ป่วยวิกฤต {HOSPITAL}</p>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-4">
+          <p>ICU Smart Center · หอผู้ป่วยวิกฤต {HOSPITAL}</p>
+          <UpdatesLink />
+        </div>
       </div>
     </footer>
   );
