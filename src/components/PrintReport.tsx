@@ -60,6 +60,9 @@ function PieRow({ items }: { items: { title: string; slices: Slice[]; unit?: str
 
 export function PrintReport({ job, mode = 'print' }: { job: PrintJob; mode?: 'print' | 'pdf' }) {
   const { data } = useStore();
+  // ชื่อผู้ป่วยมีเฉพาะเมื่อเจ้าหน้าที่เข้าสู่ระบบ → เอกสารที่พิมพ์มีข้อมูลส่วนบุคคล
+  const hasNames = data.beds.some((b) => b.patientName) || data.logs.some((l) => l.patientName);
+  const privacyNote = hasNames ? 'มีชื่อผู้ป่วย — เอกสารสำหรับเจ้าหน้าที่ ห้ามเผยแพร่' : 'ข้อมูลไม่ระบุตัวตนผู้ป่วย (Zero-PII)';
   const printed = new Date().toLocaleString('th-TH-u-ca-gregory', { dateStyle: 'medium', timeStyle: 'short' });
 
   return (
@@ -105,7 +108,7 @@ export function PrintReport({ job, mode = 'print' }: { job: PrintJob; mode?: 'pr
       )}
       {job.kind !== 'monthly' && (
         <footer className="mt-8 border-t border-black/20 pt-2 text-[9px] text-black/50">
-          ข้อมูลไม่ระบุตัวตนผู้ป่วย (Zero-PII) · ICU Dashboard
+          {privacyNote} · ICU Dashboard
         </footer>
       )}
     </div>
@@ -181,7 +184,10 @@ export function PrintReport({ job, mode = 'print' }: { job: PrintJob; mode?: 'pr
                   <tr key={b.bedNumber}>
                     <td className={td}>{b.bedNumber}</td>
                     <td className={td}>{STATUS_META[b.status].label}</td>
-                    <td className={td}>{b.caseCode || '—'}</td>
+                    <td className={td}>
+                      {b.caseCode || '—'}
+                      {b.patientName && <span className="block text-[9px] text-black/70">{b.patientName}</span>}
+                    </td>
                     <td className={td}>{b.acuity ? `${b.acuity} (${ACUITY_META[b.acuity].th})` : '—'}</td>
                     <td className={td}>
                       {DEVICES.filter((d) => b[d.key])
@@ -357,8 +363,8 @@ export function PrintReport({ job, mode = 'print' }: { job: PrintJob; mode?: 'pr
    * 1) ภาพรวม: ยอดรับ-จำหน่าย · สถิติเตียง · สัดส่วน  2) ตัวชี้วัดรายวัน: กราฟ + ตาราง  3) ทะเบียนเข้า–ออก (ยาว → แบ่งหน้าพร้อมหัวตาราง)
    * แต่ละหน้า (data-pdf-page) ถูกย่อให้พอดีกระดาษ 1 แผ่นตอนบันทึก PDF
    */
-  /** หมายเหตุในทะเบียน PDF — มีการวินิจฉัย (เจ้าหน้าที่) นำหน้า */
-  const noteOf = (l: LogEntry) => [l.diagnosis ? `Dx: ${l.diagnosis}` : '', l.note].filter(Boolean).join(' · ');
+  /** หมายเหตุในทะเบียน PDF — ชื่อผู้ป่วยและการวินิจฉัย (เฉพาะเจ้าหน้าที่) นำหน้า */
+  const noteOf = (l: LogEntry) => [l.patientName ?? '', l.diagnosis ? `Dx: ${l.diagnosis}` : '', l.note].filter(Boolean).join(' · ');
 
   function MonthlyPages({ ym, landscape }: { ym: string; landscape: boolean }) {
     const s = monthlySummary(data, ym);
@@ -560,7 +566,7 @@ export function PrintReport({ job, mode = 'print' }: { job: PrintJob; mode?: 'pr
         </header>
         {children}
         <footer className="mt-4 border-t border-black/20 pt-1.5 text-[9px] text-black/50">
-          ข้อมูลไม่ระบุตัวตนผู้ป่วย (Zero-PII) · ICU Smart Center
+          {privacyNote} · ICU Smart Center
         </footer>
       </div>
     );

@@ -75,9 +75,13 @@ export function BedCard({
       {occupied ? (
         <div className="pointer-events-none relative mt-5 flex flex-1 flex-col">
           <div className="flex items-baseline justify-between gap-2">
-            <p className="truncate text-[15px] font-medium">{bed.caseCode || 'ไม่ระบุรหัสเคส'}</p>
+            {/* ชื่อผู้ป่วยมีเฉพาะเมื่อเข้าสู่ระบบเจ้าหน้าที่ (ผู้เข้าชมทั่วไปได้ค่าว่างจากเซิร์ฟเวอร์) */}
+            <p className="min-w-0 truncate text-[15px] font-medium" title={bed.patientName || undefined}>
+              {bed.patientName || bed.caseCode || 'ไม่ระบุรหัสเคส'}
+            </p>
             <p className="shrink-0 text-[12px] text-ink-3">วันที่ {los}</p>
           </div>
+          {bed.patientName && <p className="truncate text-[12px] text-ink-3">{bed.caseCode || 'ไม่ระบุรหัสเคส'}</p>}
           <p className="mt-1 flex items-center gap-1.5 text-[13px] text-ink-2">
             {bed.acuity ? (
               <>

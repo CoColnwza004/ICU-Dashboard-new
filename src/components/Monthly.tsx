@@ -49,9 +49,11 @@ export const downloadMonthCsv = (data: IcuData, ym: string) => {
     ['วันที่', ...INDICATORS.map((i) => i.label), 'หมายเหตุ'].join(','),
     ...s.days.map((d) => [d.date, ...INDICATORS.map((i) => d[i.key]), csvCell(d.notes)].join(',')),
     '',
-    ['เวลา', 'เหตุการณ์', 'เตียง', 'รหัสเคส', 'ระดับความรุนแรง', 'วันที่รับเข้า', 'การวินิจฉัย', 'อุปกรณ์ที่ใช้', 'หมายเหตุ'].join(','),
+    ['เวลา', 'เหตุการณ์', 'เตียง', 'รหัสเคส', 'ชื่อ-นามสกุลผู้ป่วย', 'ระดับความรุนแรง', 'วันที่รับเข้า', 'การวินิจฉัย', 'อุปกรณ์ที่ใช้', 'หมายเหตุ'].join(','),
     ...s.logs.map((l) =>
-      [l.timestamp, EVENT_META[l.event].label, l.bedNumber, l.caseCode, l.acuity, l.admittedAt, l.diagnosis ?? '', l.devices ?? '', l.note].map(csvCell).join(','),
+      [l.timestamp, EVENT_META[l.event].label, l.bedNumber, l.caseCode, l.patientName ?? '', l.acuity, l.admittedAt, l.diagnosis ?? '', l.devices ?? '', l.note]
+        .map(csvCell)
+        .join(','),
     ),
   ];
   const st = statsFor(data, ym);
@@ -219,7 +221,7 @@ export function Monthly({
 
       {(s.carriedIn.length > 0 || s.carriedOut.length > 0) && (
         <section className="card p-6 sm:p-8">
-          <p className="eyebrow">ตัดยอดสิ้นเดือน · ไม่ระบุตัวตน</p>
+          <p className="eyebrow">ตัดยอดสิ้นเดือน{isStaff ? ' · ชื่อผู้ป่วยเห็นเฉพาะเจ้าหน้าที่' : ''}</p>
           <h3 className="display mt-1 text-[22px]">ยอดยกมา – ยกไป</h3>
           <p className="mt-1 text-[13px] text-ink-3">
             ผู้ป่วยที่ยังนอนอยู่ ณ เที่ยงคืนวันสุดท้ายของเดือนนับเป็น “ยกยอดเดือนถัดไป” และแสดงเป็น “ยกมาจากเดือนก่อน” ในเดือนใหม่ (ไม่นับเป็นรับใหม่)
@@ -339,7 +341,7 @@ export function Monthly({
       <section className="card overflow-hidden">
         <div className="flex flex-wrap items-end justify-between gap-3 p-6 pb-4 sm:p-8 sm:pb-4">
           <div>
-            <p className="eyebrow">ทะเบียน · ไม่ระบุตัวตน</p>
+            <p className="eyebrow">ทะเบียน{isStaff ? ' · ชื่อผู้ป่วยและการวินิจฉัยเห็นเฉพาะเจ้าหน้าที่' : ' · ไม่แสดงชื่อผู้ป่วย'}</p>
             <h3 className="display mt-1 text-[22px]">ผู้ป่วยเข้า–ออก</h3>
           </div>
           <div className="flex flex-wrap items-center gap-3">
@@ -371,13 +373,14 @@ export function Monthly({
           <Empty title="ไม่มีรายการในเดือนนี้">รายการจะถูกเพิ่มอัตโนมัติเมื่อรับหรือจำหน่ายผู้ป่วยจากหน้าผังเตียง</Empty>
         ) : (
           <div className="overflow-x-auto">
-            <table className={cx('w-full text-[13px]', showDx ? 'min-w-[880px]' : 'min-w-[720px]')}>
+            <table className={cx('w-full text-[13px]', showDx ? 'min-w-[1040px]' : 'min-w-[720px]')}>
               <thead>
                 <tr className="border-y border-line text-left text-[11px] text-ink-3">
                   <th className="py-2.5 pr-3 pl-6 font-medium sm:pl-8">เวลา</th>
                   <th className="px-3 py-2.5 font-medium">เหตุการณ์</th>
                   <th className="px-3 py-2.5 font-medium">เตียง</th>
                   <th className="px-3 py-2.5 font-medium">รหัสเคส</th>
+                  {showDx && <th className="px-3 py-2.5 font-medium">ชื่อ-นามสกุล</th>}
                   <th className="px-3 py-2.5 font-medium">ระดับ</th>
                   {showDx && <th className="px-3 py-2.5 font-medium">การวินิจฉัย</th>}
                   <th className="px-3 py-2.5 text-right font-medium">นอน (วัน)</th>
@@ -409,6 +412,7 @@ export function Monthly({
                       </td>
                       <td className="num px-3 py-3 whitespace-nowrap">{l.bedNumber}</td>
                       <td className="px-3 py-3 whitespace-nowrap">{l.caseCode || '—'}</td>
+                      {showDx && <td className="min-w-[140px] px-3 py-3 font-medium">{l.patientName || '—'}</td>}
                       <td className="px-3 py-3 text-ink-2">{l.acuity || '—'}</td>
                       {showDx && (
                         <td className="max-w-[220px] min-w-[140px] px-3 py-3 leading-snug" title={l.diagnosis}>
@@ -486,6 +490,9 @@ function CarryList({
               <li key={`${st.caseCode}-${st.inAt}`} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 text-[13px]">
                 <span className="num font-medium whitespace-nowrap">{st.bed?.bedNumber ?? st.bedNumber}</span>
                 <span className="whitespace-nowrap text-ink-2">{st.caseCode || '—'}</span>
+                {showDx && (st.bed?.patientName || st.logs.find((l) => l.patientName)?.patientName) && (
+                  <span className="font-medium whitespace-nowrap">{st.bed?.patientName || st.logs.find((l) => l.patientName)?.patientName}</span>
+                )}
                 <span className="whitespace-nowrap text-ink-3">รับ {fmtDateShort(st.inAt.slice(0, 10))}</span>
                 {showDx && (st.bed?.diagnosis || st.logs.find((l) => l.diagnosis)?.diagnosis) && (
                   <span className="min-w-0 flex-1 truncate text-ink-3">{st.bed?.diagnosis || st.logs.find((l) => l.diagnosis)?.diagnosis}</span>
@@ -596,6 +603,7 @@ function EditCaseDialog({ entry, onClose }: { entry: LogEntry | null; onClose: (
   const [acuity, setAcuity] = useState<Acuity | ''>('');
   const [bedNo, setBedNo] = useState('');
   const [dx, setDx] = useState('');
+  const [pname, setPname] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const setD = (k: keyof OutDetail, v: string) => setDetail((d) => ({ ...d, [k]: v }));
   const [reverseCensus, setReverseCensus] = useState(false);
@@ -617,6 +625,7 @@ function EditCaseDialog({ entry, onClose }: { entry: LogEntry | null; onClose: (
     setAcuity((ACUITIES as string[]).includes(entry.acuity) ? (entry.acuity as Acuity) : '');
     setBedNo(entry.bedNumber);
     setDx(entry.diagnosis ?? '');
+    setPname(entry.patientName ?? '');
     setConfirmDelete(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entry]);
@@ -671,6 +680,7 @@ function EditCaseDialog({ entry, onClose }: { entry: LogEntry | null; onClose: (
       acuity !== entry.acuity ||
       bedNo !== entry.bedNumber ||
       dx.trim() !== (entry.diagnosis ?? '') ||
+      pname.trim() !== (entry.patientName ?? '') ||
       (devicesTouched && !sameSet(devices, usedBefore)));
   const unsynced = !!entry && related.some((l) => l.row === undefined);
 
@@ -688,6 +698,7 @@ function EditCaseDialog({ entry, onClose }: { entry: LogEntry | null; onClose: (
           bedNumber: movedBeds ? undefined : bedNo,
           devices: devicesTouched ? [...devices] : undefined,
           diagnosis: dx.trim() !== (entry.diagnosis ?? '') ? dx : undefined,
+          patientName: pname.trim() !== (entry.patientName ?? '') ? pname : undefined,
         }),
       `แก้ไขเคส ${code.trim() || entry.bedNumber} แล้ว`,
     );
@@ -815,8 +826,12 @@ function EditCaseDialog({ entry, onClose }: { entry: LogEntry | null; onClose: (
           </label>
         </div>
         <label className="block">
+          <span className="mb-1.5 block text-[12px] text-ink-2">ชื่อ-นามสกุลผู้ป่วย 🔒</span>
+          <input className="field" value={pname} onChange={(e) => setPname(e.target.value)} placeholder="เห็นเฉพาะเจ้าหน้าที่" autoComplete="off" />
+        </label>
+        <label className="block">
           <span className="mb-1.5 block text-[12px] text-ink-2">การวินิจฉัย (Diagnosis)</span>
-          <input className="field" list="dx-options-edit" value={dx} onChange={(e) => setDx(e.target.value)} placeholder="ห้ามใส่ชื่อหรือ HN" />
+          <input className="field" list="dx-options-edit" value={dx} onChange={(e) => setDx(e.target.value)} placeholder="เช่น Septic shock" />
           <datalist id="dx-options-edit">
             {dxOptions.map((x) => (
               <option key={x} value={x} />
@@ -892,7 +907,7 @@ function EditCaseDialog({ entry, onClose }: { entry: LogEntry | null; onClose: (
         </label>
         <label className="block">
           <span className="mb-1.5 block text-[12px] text-ink-2">โน้ตเพิ่มเติม</span>
-          <textarea className="field min-h-20" value={detail.note ?? ''} onChange={(e) => setD('note', e.target.value)} placeholder="ไม่ต้องใส่ชื่อหรือ HN ผู้ป่วย" />
+          <textarea className="field min-h-20" value={detail.note ?? ''} onChange={(e) => setD('note', e.target.value)} placeholder="ผู้เข้าชมทั่วไปเห็น — ห้ามใส่ชื่อหรือ HN ผู้ป่วย" />
         </label>
         <p className="text-[12px] text-ink-3">
           {unsynced
@@ -1064,6 +1079,7 @@ function AddPastCaseDialog({ open, onClose }: { open: boolean; onClose: () => vo
   const [devices, setDevices] = useState<Partial<Record<DeviceKey, boolean>>>({});
   const [backfill, setBackfill] = useState(true);
   const [dx, setDx] = useState('');
+  const [pname, setPname] = useState('');
   const dxOptions = useMemo(() => pastDiagnoses(data), [data]);
 
   useEffect(() => {
@@ -1079,6 +1095,7 @@ function AddPastCaseDialog({ open, onClose }: { open: boolean; onClose: () => vo
     setDevices({});
     setBackfill(true);
     setDx('');
+    setPname('');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
@@ -1105,7 +1122,7 @@ function AddPastCaseDialog({ open, onClose }: { open: boolean; onClose: () => vo
   const save = () => {
     if (error || duplicate) return;
     void commit(
-      (d) => addPastCase(d, { bedNumber: bedNo, caseCode: code, acuity, admittedAt: inAt, outAt, event, note, devices, backfill, diagnosis: dx }),
+      (d) => addPastCase(d, { bedNumber: bedNo, caseCode: code, acuity, admittedAt: inAt, outAt, event, note, devices, backfill, diagnosis: dx, patientName: pname }),
       `เพิ่มเคส ${code.trim()} ย้อนหลังแล้ว`,
     );
     onClose();
@@ -1171,8 +1188,12 @@ function AddPastCaseDialog({ open, onClose }: { open: boolean; onClose: () => vo
           </label>
         </div>
         <label className="block">
+          <span className="mb-1.5 block text-[12px] text-ink-2">ชื่อ-นามสกุลผู้ป่วย 🔒</span>
+          <input className="field" value={pname} onChange={(e) => setPname(e.target.value)} placeholder="เห็นเฉพาะเจ้าหน้าที่" autoComplete="off" />
+        </label>
+        <label className="block">
           <span className="mb-1.5 block text-[12px] text-ink-2">การวินิจฉัย (Diagnosis)</span>
-          <input className="field" list="dx-options-add" value={dx} onChange={(e) => setDx(e.target.value)} placeholder="ห้ามใส่ชื่อหรือ HN" />
+          <input className="field" list="dx-options-add" value={dx} onChange={(e) => setDx(e.target.value)} placeholder="เช่น Septic shock" />
           <datalist id="dx-options-add">
             {dxOptions.map((x) => (
               <option key={x} value={x} />
@@ -1186,7 +1207,7 @@ function AddPastCaseDialog({ open, onClose }: { open: boolean; onClose: () => vo
             className="field min-h-20"
             value={note}
             onChange={(e) => setNote(e.target.value)}
-            placeholder={event === 'refer' ? 'เช่น รพ.ปลายทาง: รพ.ศูนย์นนทบุรี · ตึก/หอผู้ป่วย: ICU อายุรกรรม' : 'ไม่ต้องใส่ชื่อหรือ HN ผู้ป่วย'}
+            placeholder={event === 'refer' ? 'เช่น รพ.ปลายทาง: รพ.ศูนย์นนทบุรี · ตึก/หอผู้ป่วย: ICU อายุรกรรม' : 'ผู้เข้าชมทั่วไปเห็น — ห้ามใส่ชื่อหรือ HN ผู้ป่วย'}
           />
         </label>
         <div>

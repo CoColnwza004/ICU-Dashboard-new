@@ -50,6 +50,7 @@ const BED_COLS = [
   'admittedAt', 'clinicalGoals', 'updatedAt',
   'hasHighFlow', 'hasCannula', // เพิ่มภายหลัง: ต่อท้ายเพื่อไม่ให้คอลัมน์เดิมเลื่อน (R, S)
   'diagnosis', // T: การวินิจฉัย — ส่งให้เฉพาะเจ้าหน้าที่ที่ใส่รหัส
+  'patientName', // U: ชื่อ-นามสกุลผู้ป่วย — ส่งให้เฉพาะเจ้าหน้าที่ที่ใส่รหัส
 ];
 const BED_HEAD = [
   'เตียง', 'สถานะ', 'รหัสเคส', 'ระดับความรุนแรง', 'ช่วงอายุ', 'เพศ',
@@ -57,6 +58,7 @@ const BED_HEAD = [
   'วันที่รับเข้า', 'เป้าหมาย / หมายเหตุ', 'อัปเดตล่าสุด',
   'High flow', 'Cannula',
   'การวินิจฉัย',
+  'ชื่อ-นามสกุลผู้ป่วย',
 ];
 const BED_BOOL_FROM = 7; // คอลัมน์ G
 const BED_BOOL_COUNT = 8; // G..N
@@ -78,12 +80,12 @@ const DAILY_HEAD = [
   'ย้ายวอร์ด', 'กลับบ้าน', 'ยกยอดเดือนถัดไป',
 ];
 
-const LOG_COLS = ['timestamp', 'event', 'bedNumber', 'caseCode', 'acuity', 'admittedAt', 'note', 'devices', 'diagnosis'];
+const LOG_COLS = ['timestamp', 'event', 'bedNumber', 'caseCode', 'acuity', 'admittedAt', 'note', 'devices', 'diagnosis', 'patientName'];
 // H = อุปกรณ์ที่ผู้ป่วยรายนี้ใช้ระหว่างนอน (เพิ่มภายหลัง) → ใช้นับยอดอุปกรณ์เป็นราย · "ไม่มี" = ไม่ได้ใช้ · ว่าง = ยังไม่ระบุ
-// I = การวินิจฉัย (ส่งให้เฉพาะเจ้าหน้าที่ที่ใส่รหัส)
-const LOG_HEAD = ['เวลา', 'เหตุการณ์', 'เตียง', 'รหัสเคส', 'ระดับความรุนแรง', 'วันที่รับเข้า', 'หมายเหตุ', 'อุปกรณ์ที่ใช้', 'การวินิจฉัย'];
-/** ช่องที่มีเฉพาะเจ้าหน้าที่เห็น (ตัดออกจากข้อมูลที่ส่งให้ผู้เข้าชมทั่วไป) */
-const STAFF_ONLY = ['diagnosis'];
+// I = การวินิจฉัย · J = ชื่อ-นามสกุลผู้ป่วย (ทั้งสองช่องส่งให้เฉพาะเจ้าหน้าที่ที่ใส่รหัส)
+const LOG_HEAD = ['เวลา', 'เหตุการณ์', 'เตียง', 'รหัสเคส', 'ระดับความรุนแรง', 'วันที่รับเข้า', 'หมายเหตุ', 'อุปกรณ์ที่ใช้', 'การวินิจฉัย', 'ชื่อ-นามสกุลผู้ป่วย'];
+/** ช่องที่มีเฉพาะเจ้าหน้าที่เห็น (ตัดออกจากข้อมูลที่ส่งให้ผู้เข้าชมทั่วไป และไม่เก็บในรายงานเวรย้อนหลัง) */
+const STAFF_ONLY = ['diagnosis', 'patientName'];
 
 // Stats: A–E กรอก, F–J เป็นสูตร ARRAYFORMULA ในหัวตาราง (ห้ามเขียนทับ), K หมายเหตุ
 const STATS_COLS = ['month', 'beds', 'days', 'patientDays', 'discharges', 'adc', 'alos', 'bor', 'btr', 'toi', 'note'];
@@ -369,6 +371,7 @@ function addNewColumns_(ss) {
   if (beds) ensureColumns_(beds, BED_HEAD.length);
   if (beds && beds.getRange(1, BED_HEAD.length).getValue() === '') {
     sheet_(TAB.beds, BED_HEAD);
+    beds.getRange(2, BED_COLS.indexOf('diagnosis') + 1, Math.max(beds.getMaxRows() - 1, 1), 2).setNumberFormat('@');
     const n = Math.max(beds.getLastRow() - 1, 0);
     if (n) {
       const range = beds.getRange(2, BED_EXTRA_BOOL_FROM, n, BED_EXTRA_BOOL_COUNT);
@@ -650,7 +653,7 @@ function snapshot_(parts, staff) {
   return out;
 }
 
-/** ผู้เข้าชมทั่วไป: ล้างช่องที่มีเฉพาะเจ้าหน้าที่เห็น (การวินิจฉัย) */
+/** ผู้เข้าชมทั่วไป: ล้างช่องที่มีเฉพาะเจ้าหน้าที่เห็น (การวินิจฉัย · ชื่อผู้ป่วย) */
 function hidePrivate_(rows, staff) {
   if (staff) return rows;
   rows.forEach(function (r) {
@@ -755,7 +758,7 @@ function updateLog_(row, caseCode, bedNumber, patch) {
   if (!same('caseCode', caseCode) || !same('bedNumber', bedNumber)) {
     throw new Error('รายการในทะเบียนถูกแก้ไขในชีต กรุณารีเฟรชแล้วลองใหม่');
   }
-  ['timestamp', 'admittedAt', 'note', 'event', 'bedNumber', 'caseCode', 'acuity', 'devices', 'diagnosis'].forEach(function (c) {
+  ['timestamp', 'admittedAt', 'note', 'event', 'bedNumber', 'caseCode', 'acuity', 'devices', 'diagnosis', 'patientName'].forEach(function (c) {
     if (patch && Object.prototype.hasOwnProperty.call(patch, c)) {
       const v = c === 'event' ? (EVENT_TH[patch[c]] || patch[c]) : patch[c];
       sh.getRange(r, LOG_COLS.indexOf(c) + 1).setValue(toCell_(c, v));
@@ -1005,7 +1008,7 @@ function saveShiftSnapshot() {
   const hour = Number(Utilities.formatDate(now, tz, 'H'));
   const shift = hour < 8 ? 'N' : hour < 16 ? 'M' : 'A';
   const date = Utilities.formatDate(now, tz, 'yyyy-MM-dd');
-  // รายงานเวรย้อนหลังเปิดดูได้โดยไม่ใส่รหัส → ไม่เก็บการวินิจฉัย
+  // รายงานเวรย้อนหลังเปิดดูได้โดยไม่ใส่รหัส → ไม่เก็บการวินิจฉัยและชื่อผู้ป่วย
   const beds = hidePrivate_(readRows_(ss.getSheetByName(TAB.beds), BED_COLS, tz), false).map(function (r) {
     delete r.row;
     STAFF_ONLY.forEach(function (c) { delete r[c]; });

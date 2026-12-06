@@ -10,7 +10,7 @@ export function SiteFooter({ onGo }: { onGo: (v: View) => void }) {
     <footer className="bg-[var(--footer-bg)] pb-24 text-[12px] text-ink-3 md:pb-0">
       <div className="mx-auto max-w-[1024px] px-4 py-10 sm:px-6">
         <p className="border-b border-line pb-4 leading-relaxed">
-          ข้อมูลในเว็บไซต์นี้ไม่ระบุตัวตนผู้ป่วย · ผู้เข้าชมทั่วไปดูข้อมูลได้อย่างเดียว · เจ้าหน้าที่ ICU เข้าสู่ระบบเพื่อแก้ไขข้อมูล
+          ผู้เข้าชมทั่วไปดูข้อมูลได้อย่างเดียว และไม่เห็นชื่อผู้ป่วยหรือการวินิจฉัย · เจ้าหน้าที่ ICU เข้าสู่ระบบเพื่อแก้ไขข้อมูล
         </p>
         <nav aria-label="สารบัญเว็บไซต์" className="grid grid-cols-2 gap-6 py-6 sm:grid-cols-4">
           {MENU_GROUPS.map((g) => (

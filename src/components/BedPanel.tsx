@@ -44,11 +44,12 @@ const nextCaseCode = (beds: Bed[], bedNumber: string) => {
 const toForm = (bed: Bed | null): PatientInput => {
   const base = emptyPatient();
   if (!bed) return base;
-  const { caseCode, acuity, ageGroup, gender, clinicalGoals, admittedAt, diagnosis } = bed;
+  const { caseCode, acuity, ageGroup, gender, clinicalGoals, admittedAt, diagnosis, patientName } = bed;
   return {
     ...base,
     caseCode,
     diagnosis,
+    patientName,
     acuity,
     ageGroup,
     gender,
@@ -175,8 +176,8 @@ export function BedPanel({ bedNumber, onClose }: { bedNumber: string | null; onC
       title={mode === 'admit' ? 'รับผู้ป่วยใหม่' : `เตียง ${target}`}
       subtitle={
         mode === 'admit'
-          ? 'ข้อมูลแบบไม่ระบุตัวตน — ไม่ต้องกรอกชื่อหรือ HN'
-          : `รับเข้า ${fmtDateTime(bed?.admittedAt ?? '')} · ${bed?.caseCode || 'ไม่ระบุรหัสเคส'}${bed?.diagnosis ? ` · Dx: ${bed.diagnosis}` : ''}`
+          ? 'ชื่อผู้ป่วยและการวินิจฉัยเห็นเฉพาะเจ้าหน้าที่ที่เข้าสู่ระบบ'
+          : `${bed?.patientName ? `${bed.patientName} · ` : ''}รับเข้า ${fmtDateTime(bed?.admittedAt ?? '')} · ${bed?.caseCode || 'ไม่ระบุรหัสเคส'}${bed?.diagnosis ? ` · Dx: ${bed.diagnosis}` : ''}`
       }
       footer={
         pane !== 'form' ? null : (
@@ -363,7 +364,7 @@ export function BedPanel({ bedNumber, onClose }: { bedNumber: string | null; onC
           <Field label="โน้ตเพิ่มเติม">
             <textarea
               className="field min-h-20"
-              placeholder="บันทึกเพิ่มเติม (ไม่ต้องใส่ชื่อหรือ HN ผู้ป่วย)"
+              placeholder="บันทึกเพิ่มเติม (ผู้เข้าชมทั่วไปเห็น — ห้ามใส่ชื่อหรือ HN ผู้ป่วย)"
               value={out.note ?? ''}
               onChange={(e) => setOutField('note', e.target.value)}
             />
@@ -429,8 +430,20 @@ export function BedPanel({ bedNumber, onClose }: { bedNumber: string | null; onC
             </Group>
           )}
 
-          <Group title="ข้อมูลผู้ป่วย (ไม่ระบุตัวตน)">
+          <Group title="ข้อมูลผู้ป่วย">
             <div className="grid gap-3 sm:grid-cols-2">
+              <div className="sm:col-span-2">
+                <Field label="ชื่อ-นามสกุลผู้ป่วย">
+                  <input
+                    className="field"
+                    value={form.patientName ?? ''}
+                    onChange={(e) => set('patientName', e.target.value)}
+                    placeholder="เช่น นายสมชาย ใจดี"
+                    autoComplete="off"
+                  />
+                  <span className="mt-1.5 block text-[12px] text-ink-3">🔒 เห็นเฉพาะเจ้าหน้าที่ที่เข้าสู่ระบบ · ผู้เข้าชมทั่วไปและจอแสดงผลจะเห็นแค่รหัสเคส</span>
+                </Field>
+              </div>
               <Field label="รหัสเคส">
                 <input className="field" value={form.caseCode} onChange={(e) => set('caseCode', e.target.value)} />
               </Field>
@@ -463,7 +476,7 @@ export function BedPanel({ bedNumber, onClose }: { bedNumber: string | null; onC
                     <option key={x} value={x} />
                   ))}
                 </datalist>
-                <span className="mt-1.5 block text-[12px] text-ink-3">เห็นเฉพาะเจ้าหน้าที่ที่เข้าสู่ระบบ · ห้ามใส่ชื่อหรือ HN</span>
+                <span className="mt-1.5 block text-[12px] text-ink-3">🔒 เห็นเฉพาะเจ้าหน้าที่ที่เข้าสู่ระบบ</span>
               </Field>
               </div>
               <Field label="ช่วงอายุ">

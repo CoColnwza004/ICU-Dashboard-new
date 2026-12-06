@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { IcuData, SheetMeta, SheetOp, SyncState } from '../types';
-import { initialData, normalizeData, syncFlowFromLogs, upgradeLocalData, withoutDiagnosis, type ActionResult } from './logic';
+import { initialData, normalizeData, syncFlowFromLogs, upgradeLocalData, withoutPrivate, type ActionResult } from './logic';
 import { DEFAULT_SHEETS_API_URL, LEGACY_SHEETS_API_URLS } from '../config';
 import { ApiError, changePin as apiChangePin, fetchSnapshot, fetchStaffSnapshot, postOps, verifyPin, type SheetConfig, type Snapshot } from './sheetApi';
 
@@ -117,7 +117,9 @@ export function useIcuStore() {
   const [data, setData] = useState<IcuData>(() => {
     const stored = read<Partial<IcuData>>(DATA_KEY, initialData());
     // ยังไม่เชื่อมชีต: เติมเตียงให้ครบ 8 เตียง · เชื่อมแล้ว: ชีตเป็นตัวกำหนดจำนวนเตียง
-    const loaded = config.url ? ({ ...initialData(), ...stored } as IcuData) : upgradeLocalData(stored);
+    const raw = config.url ? ({ ...initialData(), ...stored } as IcuData) : upgradeLocalData(stored);
+    // ชื่อผู้ป่วย / การวินิจฉัยที่ค้างในเครื่อง → ไม่แสดงถ้ายังไม่ได้เข้าสู่ระบบเจ้าหน้าที่
+    const loaded = readSession() ? raw : withoutPrivate(raw);
     // ยอดที่คิดจากทะเบียน (รับ-จำหน่าย · ผู้ป่วยรายใหม่ที่ใช้อุปกรณ์) ตั้งแต่เปิดหน้า
     try {
       return syncFlowFromLogs(loaded).data;
@@ -152,7 +154,8 @@ export function useIcuStore() {
   dataRef.current = data;
   configRef.current = config;
 
-  useEffect(() => write(DATA_KEY, data), [data]);
+  // เชื่อมชีตแล้ว: ไม่เก็บชื่อผู้ป่วย / การวินิจฉัยไว้ในเครื่อง (ดึงใหม่จากชีตทุกครั้งที่เปิด) · โหมดในเครื่องเก็บครบ
+  useEffect(() => write(DATA_KEY, configRef.current.url ? withoutPrivate(data) : data), [data]);
   useEffect(() => write(META_KEY, meta), [meta]);
 
   /** แสดงป๊อปอัป · คืน id ไว้เปลี่ยนสถานะภายหลัง */
@@ -185,9 +188,9 @@ export function useIcuStore() {
     writeSession(null);
     pinRef.current = null;
     setPinState(null);
-    // การวินิจฉัยเห็นได้เฉพาะเจ้าหน้าที่ → ล้างออกจากเครื่องทันทีที่ออกจากระบบ
+    // ชื่อผู้ป่วย / การวินิจฉัยเห็นได้เฉพาะเจ้าหน้าที่ → ล้างออกจากเครื่องทันทีที่ออกจากระบบ
     lastPrint.current = '';
-    dataRef.current = withoutDiagnosis(dataRef.current);
+    dataRef.current = withoutPrivate(dataRef.current);
     setData(dataRef.current);
     setMeta((m) => (m ? { ...m, spreadsheetId: '', spreadsheetUrl: '' } : m));
   }, []);

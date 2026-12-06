@@ -24,8 +24,10 @@ export interface Bed extends Record<DeviceKey, boolean> {
   ageGroup: string;
   gender: Gender;
   admittedAt: string; // yyyy-MM-ddTHH:mm(:ss) เวลาท้องถิ่น
-  /** การวินิจฉัย (ไม่ระบุตัวตน) — ส่งให้เฉพาะเจ้าหน้าที่ที่เข้าสู่ระบบ */
+  /** การวินิจฉัย — ส่งให้เฉพาะเจ้าหน้าที่ที่เข้าสู่ระบบ */
   diagnosis: string;
+  /** ชื่อ-นามสกุลผู้ป่วย — ส่งให้เฉพาะเจ้าหน้าที่ที่เข้าสู่ระบบ (ผู้เข้าชมทั่วไปได้ค่าว่าง) */
+  patientName: string;
   clinicalGoals: string;
   updatedAt: string;
   row?: number;
@@ -62,7 +64,7 @@ export type LogEvent = 'admit' | 'home' | 'ward' | 'refer' | 'expired' | 'carry'
 export type OutEvent = 'home' | 'ward' | 'refer' | 'expired' | 'carry';
 
 /** ช่องในทะเบียนที่แก้ย้อนหลังได้ */
-export type LogPatch = Partial<Pick<LogEntry, 'timestamp' | 'admittedAt' | 'note' | 'event' | 'bedNumber' | 'caseCode' | 'acuity' | 'devices' | 'diagnosis'>>;
+export type LogPatch = Partial<Pick<LogEntry, 'timestamp' | 'admittedAt' | 'note' | 'event' | 'bedNumber' | 'caseCode' | 'acuity' | 'devices' | 'diagnosis' | 'patientName'>>;
 
 export interface LogEntry {
   timestamp: string;
@@ -76,6 +78,8 @@ export interface LogEntry {
   devices?: string;
   /** การวินิจฉัยของเคส (เฉพาะเจ้าหน้าที่) */
   diagnosis?: string;
+  /** ชื่อ-นามสกุลผู้ป่วย (เฉพาะเจ้าหน้าที่) */
+  patientName?: string;
   row?: number;
 }
 

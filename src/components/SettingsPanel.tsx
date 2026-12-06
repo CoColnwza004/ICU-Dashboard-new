@@ -289,7 +289,7 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
             </Button>
           </div>
           <p className="mt-4 text-[12px] leading-relaxed text-ink-3">
-            ข้อมูลในระบบไม่มีชื่อหรือ HN ของผู้ป่วย · ถ้าต้องการจำกัดการเข้าถึง ให้ตั้ง API_TOKEN ในสคริปต์และใส่รหัสเดียวกันด้านบน ·
+            ชื่อผู้ป่วยและการวินิจฉัยส่งให้เฉพาะเจ้าหน้าที่ที่ใส่รหัส (ผู้เข้าชมทั่วไปได้ค่าว่าง) · ถ้าต้องการจำกัดการเข้าถึง ให้ตั้ง API_TOKEN ในสคริปต์และใส่รหัสเดียวกันด้านบน ·
             เมื่อแก้โค้ดสคริปต์ ให้ Deploy › Manage deployments › Edit › New version
           </p>
         </section>
