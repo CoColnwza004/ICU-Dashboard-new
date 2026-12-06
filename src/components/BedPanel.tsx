@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ArrowLeftRight, Check, Trash2 } from 'lucide-react';
 import type { Acuity, Bed, Gender, OutEvent } from '../types';
 import { ACUITIES, ACUITY_META, DEVICES } from '../lib/constants';
@@ -479,9 +479,11 @@ export function BedPanel({ bedNumber, onClose }: { bedNumber: string | null; onC
                 <span className="mt-1.5 block text-[12px] text-ink-3">🔒 เห็นเฉพาะเจ้าหน้าที่ที่เข้าสู่ระบบ</span>
               </Field>
               </div>
-              <Field label="อายุ" plain>
-                <AgeField value={form.ageGroup} onChange={(v) => set('ageGroup', v)} />
-              </Field>
+              <div className="sm:col-span-2">
+                <Field label="อายุ" plain>
+                  <AgeField value={form.ageGroup} onChange={(v) => set('ageGroup', v)} />
+                </Field>
+              </div>
               <Field label="เพศ" plain>
                 <Segmented<Exclude<Gender, ''> | 'none'>
                   options={[
@@ -566,59 +568,79 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-const AGE_UNITS = ['ปี', 'เดือน', 'วัน'] as const;
-type AgeUnit = (typeof AGE_UNITS)[number];
-const AGE_RE = /^\s*(\d{1,3})\s*(ปี|เดือน|วัน)\s*$/;
+/** อายุแบบ “3 ปี 10 เดือน 10 วัน” — แต่ละส่วนเว้นได้ แต่ต้องมีอย่างน้อย 1 ส่วน */
+const AGE_RE = /^\s*(?:(\d{1,3})\s*ปี)?\s*(?:(\d{1,3})\s*เดือน)?\s*(?:(\d{1,3})\s*วัน)?\s*$/;
+/** อายุต่ำกว่านี้ (ปี) จึงระบุเดือน / วันเพิ่มได้ */
+const AGE_DETAIL_BELOW = 10;
+type AgeParts = { y: string; m: string; d: string };
+const AGE_PARTS = [
+  { key: 'y', unit: 'ปี' },
+  { key: 'm', unit: 'เดือน' },
+  { key: 'd', unit: 'วัน' },
+] as const;
 
-/** อายุ: พิมพ์ตัวเลข + เลือกหน่วย (ปี / เดือน / วัน) → เก็บเป็นข้อความ เช่น “45 ปี” · ค่าเดิมแบบช่วงอายุยังแสดงไว้จนกว่าจะพิมพ์ใหม่ */
+function parseAge(value: string): AgeParts | null {
+  const r = value.match(AGE_RE);
+  if (!r || !(r[1] || r[2] || r[3])) return null;
+  return { y: r[1] ?? '', m: r[2] ?? '', d: r[3] ?? '' };
+}
+
+/** อายุ: ช่องปี + (ถ้าอายุ < 10 ปี) ช่องเดือน / วัน → เก็บเป็นข้อความ เช่น “45 ปี”, “3 ปี 10 เดือน 10 วัน” · ค่าเดิมแบบช่วงอายุยังแสดงไว้จนกว่าจะพิมพ์ใหม่ */
 function AgeField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
-  const m = value.match(AGE_RE);
-  const legacy = value.trim() && !m ? value.trim() : '';
-  const [unit, setUnit] = useState<AgeUnit>((m?.[2] as AgeUnit) ?? 'ปี');
-  /** ค่าที่ช่องนี้ส่งออกไปล่าสุด — ค่าอื่นที่เข้ามา = เปิดเตียงใหม่ / โหลดข้อมูลใหม่ */
-  const sent = useRef<string | null>(null);
-  useEffect(() => {
-    if (m) setUnit(m[2] as AgeUnit);
-    else if (value !== sent.current) setUnit('ปี');
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [value]);
-  const num = m ? m[1] : '';
-  const emit = (n: string, u: AgeUnit) => {
-    const v = n ? `${Number(n)} ${u}` : legacy && n === num ? legacy : '';
-    sent.current = v;
-    onChange(v);
+  const parsed = parseAge(value);
+  const legacy = value.trim() && !parsed ? value.trim() : '';
+  const parts: AgeParts = parsed ?? { y: '', m: '', d: '' };
+  const years = parts.y === '' ? null : Number(parts.y);
+  const detail = years === null || years < AGE_DETAIL_BELOW || !!parts.m || !!parts.d;
+
+  const emit = (next: AgeParts) => {
+    const keepDetail = next.y === '' || Number(next.y) < AGE_DETAIL_BELOW;
+    const text = AGE_PARTS.filter(({ key }) => next[key] !== '' && (key === 'y' || keepDetail))
+      .map(({ key, unit }) => `${Number(next[key])} ${unit}`)
+      .join(' ');
+    onChange(text || legacy);
   };
-  const n = Number(num);
-  const odd = !!num && ((unit === 'ปี' && n > 120) || (unit === 'เดือน' && n > 24) || (unit === 'วัน' && n > 60));
+
+  const n = { y: Number(parts.y || 0), m: Number(parts.m || 0), d: Number(parts.d || 0) };
+  const odd =
+    n.y > 120
+      ? 'อายุเกิน 120 ปี'
+      : parts.y && n.m > 11
+        ? 'เดือนควรไม่เกิน 11 (เกินนั้นให้เพิ่มเป็นปี)'
+        : (parts.y || parts.m) && n.d > 30
+          ? 'วันควรไม่เกิน 30 (เกินนั้นให้เพิ่มเป็นเดือน)'
+          : !parts.y && n.m > 23
+            ? 'มากกว่า 2 ปีให้ใส่เป็นปี'
+            : '';
+
   return (
     <div>
-      <div className="flex items-center gap-2">
-        <input
-          type="text"
-          inputMode="numeric"
-          className="field w-24 shrink-0 text-center"
-          aria-label="อายุ (ตัวเลข)"
-          placeholder="เช่น 45"
-          value={num}
-          onChange={(e) => emit(e.target.value.replace(/\D/g, '').slice(0, 3), unit)}
-        />
-        <Segmented<AgeUnit>
-          size="sm"
-          label="หน่วยอายุ"
-          value={unit}
-          onChange={(u) => {
-            setUnit(u);
-            if (num) emit(num, u);
-          }}
-          options={AGE_UNITS.map((u) => ({ value: u, label: u }))}
-        />
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        {AGE_PARTS.filter(({ key }) => key === 'y' || detail).map(({ key, unit }) => (
+          <label key={key} className="flex items-center gap-1.5">
+            <input
+              type="text"
+              inputMode="numeric"
+              className="field w-16 text-center"
+              aria-label={`อายุ (${unit})`}
+              placeholder="–"
+              value={parts[key]}
+              onChange={(e) => emit({ ...parts, [key]: e.target.value.replace(/\D/g, '').slice(0, 3) })}
+            />
+            <span className="text-[13px] text-ink-2">{unit}</span>
+          </label>
+        ))}
       </div>
       {legacy ? (
         <span className="mt-1.5 block text-[12px] text-ink-3">ค่าเดิม: {legacy} · พิมพ์อายุเพื่อแทนที่</span>
       ) : odd ? (
-        <span className="mt-1.5 block text-[12px] text-warn">ตรวจสอบอีกครั้ง — {num} {unit}{unit === 'วัน' ? ' (มากกว่า 2 เดือนใช้หน่วย “เดือน”)' : unit === 'เดือน' ? ' (มากกว่า 2 ปีใช้หน่วย “ปี”)' : ''}</span>
+        <span className="mt-1.5 block text-[12px] text-warn">ตรวจสอบอีกครั้ง — {odd}</span>
       ) : (
-        <span className="mt-1.5 block text-[12px] text-ink-3">ทารกใช้ “วัน” หรือ “เดือน” · เว้นว่าง = ไม่ระบุ</span>
+        <span className="mt-1.5 block text-[12px] text-ink-3">
+          {detail
+            ? `เด็กอายุต่ำกว่า ${AGE_DETAIL_BELOW} ปี ระบุเดือน / วันเพิ่มได้ · เว้นช่องที่ไม่ทราบ`
+            : 'เว้นว่าง = ไม่ระบุ'}
+        </span>
       )}
     </div>
   );
