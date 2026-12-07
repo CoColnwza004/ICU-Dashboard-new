@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { Sparkles, X } from 'lucide-react';
+import { Sparkles, TriangleAlert, X } from 'lucide-react';
 import { fmtDateShort } from '../lib/date';
-import { useStore } from '../lib/store';
+import { useStore, useSync } from '../lib/store';
 import { SITE_UPDATES, useSiteUpdates, visibleItems, type SiteUpdate } from '../lib/updates';
 import { Button, Modal } from './ui';
 
@@ -110,5 +110,49 @@ export function UpdatesLink() {
       </button>
       <UpdatesModal open={open} onClose={() => setOpen(false)} />
     </>
+  );
+}
+
+/** เวอร์ชัน Apps Script ขั้นต่ำที่เว็บรุ่นนี้ต้องใช้ (ตรงกับ SCRIPT_VERSION ใน apps-script/Code.gs) */
+export const REQUIRED_SCRIPT = '2026-12-07';
+
+/**
+ * เตือนเจ้าหน้าที่เมื่อสคริปต์ใน Google Sheet ยังเป็นรุ่นเก่า —
+ * สคริปต์เก่าไม่รู้จักช่องใหม่ ข้อมูลที่กรอกจะ “เด้งกลับ” หลังกดบันทึก
+ */
+export function ScriptOutdatedBanner() {
+  const { isStaff, meta, config } = useStore();
+  const { lastSync } = useSync();
+  const [open, setOpen] = useState(false);
+  if (!isStaff || !config.url || !lastSync || !meta) return null;
+  if ((meta.scriptVersion ?? '') >= REQUIRED_SCRIPT) return null;
+  return (
+    <div role="alert" className="mt-4 mb-2 rounded-[18px] border border-critical/30 bg-critical/10 px-4 py-3 text-[13px] leading-relaxed text-ink-2">
+      <div className="flex items-start gap-2.5">
+        <TriangleAlert className="mt-0.5 size-[18px] shrink-0 text-critical" strokeWidth={2} />
+        <div className="min-w-0 flex-1">
+          <p className="font-semibold text-ink">สคริปต์ใน Google Sheet ยังเป็นรุ่นเก่า — ข้อมูลบางช่องบันทึกไม่ติด</p>
+          <p>
+            อายุ (ปี/เดือน/วัน), การวินิจฉัย, ชื่อผู้ป่วย, อุปกรณ์ที่ใช้, High flow/Cannula และบุคลากรชั่วคราว จะเด้งกลับเป็นค่าเดิมหลังกดบันทึก
+            จนกว่าจะอัปเดตสคริปต์
+          </p>
+          {open ? (
+            <ol className="mt-2 list-decimal space-y-0.5 pl-5">
+              <li>เปิด Google Sheet › ส่วนขยาย › Apps Script</li>
+              <li>ลบโค้ดเดิมใน Code.gs ทั้งหมด แล้ววางไฟล์ Code.gs รุ่นล่าสุด › กดบันทึก</li>
+              <li>
+                Deploy › Manage deployments › ✏︎ Edit › Version: <b>New version</b> › Deploy
+                <span className="text-ink-3"> (แก้รายการเดิม ลิงก์จะไม่เปลี่ยน — อย่ากด New deployment)</span>
+              </li>
+              <li>กลับมาหน้านี้แล้วรีเฟรช — คำเตือนนี้จะหายไปเอง</li>
+            </ol>
+          ) : (
+            <button type="button" onClick={() => setOpen(true)} className="link mt-1 font-medium">
+              วิธีแก้
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
   );
 }

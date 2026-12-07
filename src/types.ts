@@ -234,6 +234,8 @@ export interface SheetMeta {
   spreadsheetId: string;
   spreadsheetUrl: string;
   title: string;
+  /** เวอร์ชัน Apps Script ที่ deploy อยู่ (ไม่มี = สคริปต์รุ่นเก่ากว่า 2026-12-07) */
+  scriptVersion?: string;
   gids: {
     beds: number;
     daily: number;

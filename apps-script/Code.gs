@@ -30,6 +30,8 @@
 
 // (ไม่บังคับ) ตั้งรหัสลับ แล้วใส่รหัสเดียวกันในหน้าเชื่อมต่อของเว็บ
 const API_TOKEN = '';
+/** เวอร์ชันสคริปต์ — หน้าเว็บใช้ตรวจว่า deploy สคริปต์ล่าสุดแล้วหรือยัง (ถ้ายังเก่า เจ้าหน้าที่จะเห็นคำเตือน) */
+const SCRIPT_VERSION = '2026-12-07';
 
 const TAB = {
   beds: 'Beds', daily: 'Daily', log: 'Log', stats: 'Stats', staff: 'Staff', roster: 'Roster', docs: 'Docs',
@@ -323,6 +325,7 @@ function onOpen() {
     .addItem('เปิดบันทึกสถานะเตียงทุกชั่วโมง (รายงานเวรย้อนหลัง)', 'enableShiftSnapshots')
     .addSeparator()
     .addItem('ตั้งค่า / ซ่อมแซมแท็บ', 'setup')
+    .addItem('จัดรูปแบบชีต (ธีมสีฟ้า)', 'styleSheets')
     .addToUi();
 }
 
@@ -581,6 +584,157 @@ function ensureSetup_(force) {
   if (first && first.getName() !== TAB.beds && first.getLastRow() === 0 && ss.getSheets().length > 12) {
     ss.deleteSheet(first); // ลบ "Sheet1" ว่าง ๆ ที่ติดมากับไฟล์ใหม่
   }
+  styleSheets_();
+}
+
+/* ------------------------------------------------------------------ */
+/* หน้าตาชีต: ธีมสีฟ้า (หัวตารางฟ้าเข้ม · แถวสลับฟ้าอ่อน · สีตามสถานะ)      */
+/* ------------------------------------------------------------------ */
+
+const STYLE = {
+  font: 'Sarabun', head: '#1565C0', headDark: '#0D47A1', band: '#EEF5FD', line: '#D6E4F5', ink: '#1F2A37',
+  privateHead: '#283593', formulaHead: '#546E7A', muted: '#9AA5B1',
+};
+/** แท็บ → [สีแท็บ, จำนวนคอลัมน์, ความกว้างคอลัมน์ (px), คอลัมน์จัดกลาง] */
+const STYLE_TABS = [
+  [TAB.beds, '#0D47A1', BED_HEAD.length, [80, 110, 150, 125, 150, 70, 92, 92, 92, 92, 92, 92, 92, 92, 140, 260, 140, 92, 92, 240, 200], 'ABDFGHIJKLMNRS'],
+  [TAB.daily, '#1565C0', DAILY_HEAD.length, [105, 92, 92, 92, 92, 92, 92, 92, 92, 92, 92, 92, 92, 240, 92, 92, 92, 92, 92], 'BCDEFGHIJKLMOPQRS'],
+  [TAB.log, '#1976D2', LOG_HEAD.length, [150, 150, 80, 150, 125, 150, 320, 220, 240, 200], 'CE'],
+  [TAB.stats, '#1E88E5', STATS_HEAD.length, [95, 110, 110, 110, 110, 110, 110, 110, 110, 110, 240], 'ABCDEFGHIJ'],
+  [TAB.staff, '#2196F3', STAFF_HEAD.length, [75, 200, 90, 180, 150, 110, 220, 220, 70, 110, 100, 125, 125], 'ACEIJKLM'],
+  [TAB.roster, '#42A5F5', ROSTER_HEAD.length, null, 'AB'],
+  [TAB.news, '#4FC3F7', NEWS_HEAD.length, [75, 260, 360, 120, 110, 200, 200, 80, 140, 90, 140], 'ADEHJ'],
+  [TAB.docs, '#29B6F6', DOC_HEAD.length, [75, 260, 170, 130, 300, 300, 200, 80, 120, 120, 150, 160, 80, 90, 140], 'ADHIJMN'],
+  [TAB.kpi, '#039BE5', KPI_HEAD.length, [75, 300, 150, 90, 80, 90, 70, 200, 170, 200, 170, 300, 70, 90], 'ADEFGMN'],
+  [TAB.kpiData, '#0288D1', KPI_DATA_HEAD.length, [130, 120, 100, 100, 260, 140], 'ABCD'],
+  [TAB.links, '#64B5F6', LINK_HEAD.length, [75, 240, 300, 320, 160, 70, 90], 'AEFG'],
+  [TAB.shifts, '#90A4AE', SHIFT_HEAD.length, [150, 110, 90, 150, 420], 'BC'],
+];
+
+/** เมนู: จัดรูปแบบชีตใหม่ทั้งหมด (ไม่แตะข้อมูล) */
+function styleSheets() {
+  styleSheets_();
+  SpreadsheetApp.getActive().toast('จัดรูปแบบชีตเรียบร้อย', 'ICU Smart Center', 5);
+}
+
+function styleSheets_() {
+  const ss = SpreadsheetApp.getActive();
+  STYLE_TABS.forEach(function (t, i) {
+    const sh = ss.getSheetByName(t[0]);
+    if (!sh) return;
+    const n = Math.min(t[2], sh.getMaxColumns());
+    const rows = sh.getMaxRows();
+    const all = sh.getRange(1, 1, rows, n);
+    ss.setActiveSheet(sh);
+    ss.moveActiveSheet(i + 1);
+    sh.setTabColor(t[1]);
+    sh.setHiddenGridlines(true);
+    sh.setFrozenRows(1);
+    all.setFontFamily(STYLE.font).setFontSize(11).setFontColor(STYLE.ink).setVerticalAlignment('middle');
+    all.setBorder(true, true, true, true, true, true, STYLE.line, SpreadsheetApp.BorderStyle.SOLID);
+    const head = sh.getRange(1, 1, 1, n);
+    head.setBackground(STYLE.head).setFontColor('#ffffff').setFontWeight('bold')
+      .setHorizontalAlignment('center').setWrap(true)
+      .setBorder(null, null, true, null, null, null, STYLE.headDark, SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
+    sh.setRowHeight(1, 42);
+    sh.getBandings().forEach(function (b) { b.remove(); });
+    all.applyRowBanding(SpreadsheetApp.BandingTheme.BLUE, true, false)
+      .setHeaderRowColor(STYLE.head).setFirstRowColor('#ffffff').setSecondRowColor(STYLE.band);
+    (t[3] || []).forEach(function (w, c) { if (c < n) sh.setColumnWidth(c + 1, w); });
+    String(t[4]).split('').forEach(function (L) {
+      const c = L.charCodeAt(0) - 64;
+      if (c <= n && rows > 1) sh.getRange(2, c, rows - 1, 1).setHorizontalAlignment('center');
+    });
+    sh.setConditionalFormatRules(styleRules_(sh, t[0], rows));
+  });
+  const roster = ss.getSheetByName(TAB.roster);
+  if (roster && roster.getMaxRows() > 1) {
+    roster.getRange(2, 4, roster.getMaxRows() - 1, ROSTER_DAYS).setHorizontalAlignment('center');
+    roster.setFrozenColumns(3);
+  }
+  const beds = ss.getSheetByName(TAB.beds);
+  if (beds) {
+    beds.setFrozenColumns(1);
+    beds.getRange(1, BED_COLS.indexOf('ageGroup') + 1).setNote('พิมพ์อายุพร้อมหน่วย เช่น 45 ปี · 3 เดือน · 3 ปี 10 เดือน 10 วัน');
+    beds.getRange(1, BED_COLS.indexOf('diagnosis') + 1, 1, 2).setNote('🔒 เห็นเฉพาะเจ้าหน้าที่ที่เข้าสู่ระบบในเว็บ — ห้ามเผยแพร่');
+  }
+  const log = ss.getSheetByName(TAB.log);
+  if (log && log.getMaxColumns() >= LOG_HEAD.length) {
+    log.getRange(1, LOG_COLS.indexOf('diagnosis') + 1, 1, 2).setNote('🔒 เห็นเฉพาะเจ้าหน้าที่ที่เข้าสู่ระบบในเว็บ — ห้ามเผยแพร่');
+    log.getRange(2, LOG_COLS.indexOf('note') + 1, Math.max(log.getMaxRows() - 1, 1), 1).setWrapStrategy(SpreadsheetApp.WrapStrategy.CLIP);
+  }
+  const stats = ss.getSheetByName(TAB.stats);
+  if (stats) stats.getRange(1, 6, 1, 5).setNote('คำนวณอัตโนมัติจากสูตรในหัวคอลัมน์ — ห้ามพิมพ์ทับ');
+  const shifts = ss.getSheetByName(TAB.shifts);
+  if (shifts && shifts.getMaxRows() > 1) shifts.getRange(2, 5, shifts.getMaxRows() - 1, 1).setWrapStrategy(SpreadsheetApp.WrapStrategy.CLIP);
+}
+
+/** สีตามค่าในช่อง (กฎแรกที่ตรงจะถูกใช้) */
+function styleRules_(sh, name, rows) {
+  const out = [];
+  const col = function (a, b) {
+    const c1 = a.charCodeAt(0) - 64;
+    const c2 = (b || a).length > 1 ? 26 + (b || a).charCodeAt(1) - 64 : (b || a).charCodeAt(0) - 64;
+    return sh.getRange(2, c1, Math.max(rows - 1, 1), c2 - c1 + 1);
+  };
+  const rule = function (ranges, when, bg, fg, bold) {
+    let r = SpreadsheetApp.newConditionalFormatRule().setRanges(ranges);
+    r = when(r);
+    if (bg) r = r.setBackground(bg);
+    if (fg) r = r.setFontColor(fg);
+    if (bold) r = r.setBold(true);
+    out.push(r.build());
+  };
+  const eq = function (v) { return function (r) { return r.whenTextEqualTo(v); }; };
+  const has = function (v) { return function (r) { return r.whenTextContains(v); }; };
+  const f = function (v) { return function (r) { return r.whenFormulaSatisfied(v); }; };
+  const ACU = [['Critical', '#FFEBEE', '#C62828'], ['High', '#FFF3E0', '#E65100'], ['Moderate', '#FFFDE7', '#8D6E00'], ['Stable', '#E8F5E9', '#2E7D32']];
+  const head = function (c1, n, bg) { rule([sh.getRange(1, c1, 1, n)], f('=TRUE'), bg); };
+  if (name === TAB.beds) {
+    head(BED_COLS.indexOf('diagnosis') + 1, 2, STYLE.privateHead);
+    [['มีผู้ป่วย', '#BBDEFB', '#0D47A1'], ['ว่าง', '#E8F5E9', '#2E7D32'], ['ทำความสะอาด', '#FFF8E1', '#8D6E00']]
+      .forEach(function (x) { rule([col('B')], eq(x[0]), x[1], x[2], true); });
+    ACU.forEach(function (x) { rule([col('D')], eq(x[0]), x[1], x[2], true); });
+    rule([col('G', 'N'), col('R', 'S')], f('=G2=TRUE'), '#E3F2FD', '#1565C0');
+    rule([col('G', 'N'), col('R', 'S')], f('=G2=FALSE'), null, '#B0BEC5');
+  } else if (name === TAB.log) {
+    head(LOG_COLS.indexOf('diagnosis') + 1, 2, STYLE.privateHead);
+    [['ย้ายเตียง', '#ECEFF1', '#455A64'], ['ยกยอด', '#EDE7F6', '#4527A0'], ['carry', '#EDE7F6', '#4527A0'], ['กลับบ้าน', '#E0F2F1', '#00695C'],
+      ['ย้ายวอร์ด', '#E8F5E9', '#2E7D32'], ['Refer', '#FFF3E0', '#E65100'], ['ส่งต่อ', '#FFF3E0', '#E65100'], ['เสียชีวิต', '#FFEBEE', '#C62828'], ['รับเข้า', '#E3F2FD', '#1565C0']]
+      .forEach(function (x) { rule([col('B')], has(x[0]), x[1], x[2], true); });
+    ACU.forEach(function (x) { rule([col('E')], eq(x[0]), x[1], x[2]); });
+  } else if (name === TAB.daily) {
+    rule([col('C')], function (r) { return r.whenNumberGreaterThan(0); }, null, '#0D47A1', true);
+    rule([col('B')], function (r) { return r.whenNumberGreaterThan(0); }, '#E3F2FD', '#1565C0', true);
+    rule([col('E')], function (r) { return r.whenNumberGreaterThan(0); }, '#FFEBEE', '#C62828', true);
+  } else if (name === TAB.stats) {
+    head(6, 5, STYLE.formulaHead);
+  } else if (name === TAB.staff) {
+    rule([col('A', 'M')], f('=$J2="' + STAFF_INACTIVE + '"'), null, STYLE.muted);
+    rule([col('J')], eq(STAFF_ACTIVE), null, '#2E7D32');
+    rule([col('K')], eq(STAFF_TEMP), '#FFF8E1', '#8D6E00', true);
+  } else if (name === TAB.roster) {
+    const days = [sh.getRange(2, 4, Math.max(rows - 1, 1), ROSTER_DAYS)];
+    rule(days, has('ลา'), '#FCE4EC', '#AD1457', true);
+    rule(days, f('=OR(LOWER(TRIM(D2))="off",LOWER(TRIM(D2))="o",TRIM(D2)="หยุด",TRIM(D2)="/",TRIM(D2)="-",LOWER(TRIM(D2))="x")'), '#ECEFF1', '#78909C');
+    rule(days, has('ด'), '#E8EAF6', '#283593', true);
+    rule(days, has('บ'), '#FFF3E0', '#E65100', true);
+    rule(days, has('ช'), '#E3F2FD', '#1565C0', true);
+  } else if (name === TAB.docs) {
+    rule([col('A', 'O')], f('=$N2="' + DOC_INACTIVE + '"'), null, STYLE.muted);
+    rule([col('M')], eq('ใช่'), '#E3F2FD', '#1565C0', true);
+  } else if (name === TAB.news) {
+    rule([col('A', 'K')], f('=$J2="' + NEWS_HIDDEN + '"'), null, STYLE.muted);
+    rule([col('D')], eq('ด่วน'), '#FFEBEE', '#C62828', true);
+    rule([col('H')], eq('ใช่'), '#E3F2FD', '#1565C0', true);
+  } else if (name === TAB.kpi) {
+    rule([col('A', 'N')], f('=$N2="' + DOC_INACTIVE + '"'), null, STYLE.muted);
+  } else if (name === TAB.links) {
+    rule([col('A', 'G')], f('=$G2="' + DOC_INACTIVE + '"'), null, STYLE.muted);
+  } else if (name === TAB.shifts) {
+    rule([col('E')], function (r) { return r.whenCellNotEmpty(); }, null, '#90A4AE');
+  }
+  return out;
 }
 
 function sheet_(name, header) {
@@ -590,8 +744,11 @@ function sheet_(name, header) {
   sh.getRange(1, 1, 1, header.length)
     .setValues([header])
     .setFontWeight('bold')
-    .setBackground('#f5f5f7')
-    .setFontColor('#1d1d1f');
+    .setBackground(STYLE.head)
+    .setFontColor('#ffffff')
+    .setHorizontalAlignment('center')
+    .setVerticalAlignment('middle')
+    .setWrap(true);
   sh.setFrozenRows(1);
   return sh;
 }
@@ -634,6 +791,7 @@ function snapshot_(parts, staff) {
     logs: hidePrivate_(readRows_(log, LOG_COLS, tz), staff),
     stats: readRows_(stats, STATS_COLS, tz),
     serverTime: Utilities.formatDate(new Date(), tz, "yyyy-MM-dd'T'HH:mm:ss"),
+    scriptVersion: SCRIPT_VERSION,
   };
   if (parts !== 'core') {
     out.staff = readRows_(staffSh, STAFF_COLS, tz).map(function (r) {

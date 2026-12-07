@@ -142,6 +142,8 @@ export function useIcuStore() {
   const configRef = useRef(config);
   const pending = useRef(0);
   const inFlight = useRef(false);
+  /** นับทุกครั้งที่ส่งการแก้ไข — ข้อมูลที่ดึงมาก่อนการแก้ไขล่าสุดจะถูกทิ้ง ไม่ให้ค่าเก่าทับค่าที่เพิ่งบันทึก */
+  const writeGen = useRef(0);
   const lastPrint = useRef('');
   const lastTeam = useRef('');
   /** ยอดรับ-จำหน่ายรายวันที่ต่างจากทะเบียน → เขียนกลับชีตครั้งเดียวต่อชุด (กันวนซ้ำถ้าสคริปต์เก่าเก็บไม่ได้) */
@@ -223,6 +225,7 @@ export function useIcuStore() {
           spreadsheetUrl: snap.spreadsheetUrl || (staff ? prev?.spreadsheetUrl ?? '' : ''),
           title: snap.title,
           gids: snap.gids,
+          scriptVersion: snap.scriptVersion,
         };
       });
     }
@@ -237,6 +240,7 @@ export function useIcuStore() {
     const cfg = configRef.current;
     if (!cfg.url || inFlight.current || pending.current > 0 || userIsTyping()) return;
     inFlight.current = true;
+    const gen = writeGen.current;
     try {
       const full = pollCount.current % TEAM_EVERY === 0;
       pollCount.current += 1;
@@ -252,7 +256,8 @@ export function useIcuStore() {
         : await fetchSnapshot(cfg, parts);
       if (staffPin && pinRef.current !== staffPin) return;
       // เริ่มพิมพ์ระหว่างรอข้อมูล → ทิ้งรอบนี้ไป (รอบถัดไปหลังพิมพ์เสร็จจะได้ข้อมูลล่าสุดเอง)
-      if (pending.current === 0 && configRef.current.url === cfg.url && !userIsTyping()) applySnapshot(snap);
+      // มีการแก้ไขระหว่างรอ → ข้อมูลชุดนี้เก่ากว่าที่เพิ่งบันทึก ทิ้งไป
+      if (pending.current === 0 && writeGen.current === gen && configRef.current.url === cfg.url && !userIsTyping()) applySnapshot(snap);
       else pollCount.current = 0;
     } catch (e) {
       if (e instanceof ApiError && e.code === 'wrong pin') {
@@ -312,6 +317,7 @@ export function useIcuStore() {
       }
       const id = okText ? notify({ phase: 'saving', text: 'กำลังบันทึก…', detail: okText }) : 0;
       pending.current += 1;
+      writeGen.current += 1;
       setState('saving');
       const job = queue.current.then(async () => {
         try {

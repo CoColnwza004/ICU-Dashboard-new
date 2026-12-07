@@ -4,7 +4,7 @@ import { HomePage } from './components/HomePage';
 import { MenuSheet } from './components/Menu';
 import type { PrintJob } from './components/PrintReport';
 import { SiteFooter } from './components/SiteFooter';
-import { SiteUpdateNotice } from './components/SiteUpdates';
+import { ScriptOutdatedBanner, SiteUpdateNotice } from './components/SiteUpdates';
 import { DashboardNav, TopBar } from './components/TopBar';
 import { Popup } from './components/ui';
 import { enterFullscreen } from './lib/fullscreen';
@@ -187,6 +187,7 @@ export default function App() {
         )}
         {!apple && (
           <main className="mx-auto max-w-[1080px] px-4 pb-20 sm:px-6 sm:pb-28">
+            <ScriptOutdatedBanner />
             <Lazy>
             {sectionOf(view) === 'dashboard' && <DashboardNav view={view} onView={(v) => navigate(v)} />}
             {/* เปลี่ยนหน้าแบบเฟดนุ่ม ๆ (key = หน้า → เล่นใหม่ทุกครั้งที่เปลี่ยน) */}
